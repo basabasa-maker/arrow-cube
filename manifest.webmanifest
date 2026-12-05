@@ -1,6 +1,6 @@
 {
-  "name": "アローキューブ",
-  "short_name": "アローキューブ",
+  "name": "矢印ゲーム",
+  "short_name": "矢印ゲーム",
   "description": "立体の表面の矢印を、ぶつからない順に飛ばしていくパズル",
   "lang": "ja",
   "start_url": "./index.html",

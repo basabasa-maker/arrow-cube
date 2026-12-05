@@ -161,3 +161,4 @@ ul.doc { padding-left: 34px; }
   #hint { font-size: 16px; }
   .pill-btn { font-size: 17px; padding: 13px 22px; }
 }
+.text-btn:disabled { opacity: .5; }

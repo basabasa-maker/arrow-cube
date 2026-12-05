@@ -420,18 +420,37 @@ $('btn-reset-data').addEventListener('click', () => {
   localStorage.removeItem(STORE_KEY);
   location.reload();
 });
+// 「更新を確認」:公開中の版と比べ、新しければ古い保存分を捨てて最新版を読み込み直す
+const UPDATE_FILES = [
+  './', './index.html', './manifest.webmanifest', './css/style.css',
+  './js/main.js', './js/game.js', './js/audio.js', './js/version.js', './sw.js',
+];
+async function applyUpdate(ver) {
+  // 1. 端末に入っているオフライン用の仕組みと保存分をすべて外す
+  if ('serviceWorker' in navigator) {
+    const regs = await navigator.serviceWorker.getRegistrations().catch(() => []);
+    await Promise.all(regs.map((r) => r.unregister().catch(() => {})));
+  }
+  if ('caches' in window) {
+    const keys = await caches.keys().catch(() => []);
+    await Promise.all(keys.map((k) => caches.delete(k).catch(() => {})));
+  }
+  // 2. ブラウザが覚えている古いファイルも、公開中のもので上書きする
+  await Promise.all(UPDATE_FILES.map((u) => fetch(u, { cache: 'reload' }).catch(() => {})));
+  // 3. 新しい版として開き直す(次に開いたときオフライン用の仕組みは自動で入り直す)
+  location.replace(`./?v=${encodeURIComponent(ver)}&t=${Date.now()}`);
+}
 $('btn-update').addEventListener('click', async () => {
   const st = $('update-status');
-  if (!('serviceWorker' in navigator)) { st.textContent = 'この環境では確認できません'; return; }
+  const btn = $('btn-update');
+  btn.disabled = true;
   st.textContent = '確認中…';
-  const reg = await navigator.serviceWorker.getRegistration();
-  if (!reg) { st.textContent = '最新です'; return; }
-  await reg.update();
-  // 画面の版と、公開中の版を比べる
-  const live = await fetch(`./js/version.js?t=${Date.now()}`, { cache: 'no-store' }).then((r) => r.text()).catch(() => '');
+  const live = await fetch(`./js/version.js?t=${Date.now()}`, { cache: 'no-store' }).then((r) => (r.ok ? r.text() : '')).catch(() => '');
   const m = live.match(/APP_VERSION = '([^']+)'/);
-  if (m && m[1] !== APP_VERSION) { st.textContent = `新しい版(${m[1]})があります。読み直します`; setTimeout(() => location.reload(), 800); }
-  else st.textContent = m ? '最新です' : '確認できませんでした(電波を確認)';
+  if (!m) { st.textContent = '確認できませんでした(電波を確認)'; btn.disabled = false; return; }
+  if (m[1] === APP_VERSION) { st.textContent = '最新です'; btn.disabled = false; return; }
+  st.textContent = `${m[1]} に更新しています…`;
+  await applyUpdate(m[1]);
 });
 document.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => $(b.dataset.open).classList.add('show')));
 document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => $(b.dataset.close).classList.remove('show')));
