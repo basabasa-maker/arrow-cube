@@ -1,7 +1,10 @@
-// オフライン用。登録時の ?v= がアプリのバージョン(js/version.js)。
-// バージョンが変わるとキャッシュ名が変わり、古いキャッシュは消える。
-const VERSION = new URL(self.location).searchParams.get('v') || 'dev';
-const CACHE = `arrowcube-${VERSION}`;
+// オフライン用。
+// 方式:ネットにつながるときは毎回最新を取りに行き(取れたら保存し直す)、
+//       つながらないときだけ保存しておいた分を使う。→ 版を上げれば次に開いたとき必ず新しくなる。
+// SW_BUILD は js/version.js の APP_VERSION と同じ番号にそろえる(このファイルの中身が変わることで、
+// 古い仕組みが入った端末でも新しい仕組みに入れ替わる)。
+const SW_BUILD = '1.2.1';
+const CACHE = `arrowcube-${SW_BUILD}`;
 const ASSETS = [
   './', './index.html', './manifest.webmanifest', './css/style.css',
   './js/main.js', './js/game.js', './js/audio.js', './js/version.js',
@@ -10,7 +13,11 @@ const ASSETS = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  e.waitUntil(
+    caches.open(CACHE)
+      .then((c) => c.addAll(ASSETS.map((u) => new Request(u, { cache: 'reload' }))))
+      .then(() => self.skipWaiting()),
+  );
 });
 
 self.addEventListener('activate', (e) => {
@@ -22,8 +29,18 @@ self.addEventListener('activate', (e) => {
 });
 
 self.addEventListener('fetch', (e) => {
-  if (e.request.method !== 'GET') return;
-  e.respondWith(
-    caches.match(e.request, { ignoreSearch: true }).then((hit) => hit || fetch(e.request)),
-  );
+  const req = e.request;
+  if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
+  e.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    try {
+      const res = await fetch(req, { cache: 'no-cache' });
+      if (res.ok) cache.put(req, res.clone());
+      return res;
+    } catch (err) {
+      const hit = await cache.match(req, { ignoreSearch: true });
+      if (hit) return hit;
+      throw err;
+    }
+  })());
 });

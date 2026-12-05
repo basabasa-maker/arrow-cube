@@ -427,8 +427,11 @@ $('btn-update').addEventListener('click', async () => {
   const reg = await navigator.serviceWorker.getRegistration();
   if (!reg) { st.textContent = '最新です'; return; }
   await reg.update();
-  if (reg.installing || reg.waiting) { st.textContent = '新しい版があります。再読み込みします'; setTimeout(() => location.reload(), 800); }
-  else st.textContent = '最新です';
+  // 画面の版と、公開中の版を比べる
+  const live = await fetch(`./js/version.js?t=${Date.now()}`, { cache: 'no-store' }).then((r) => r.text()).catch(() => '');
+  const m = live.match(/APP_VERSION = '([^']+)'/);
+  if (m && m[1] !== APP_VERSION) { st.textContent = `新しい版(${m[1]})があります。読み直します`; setTimeout(() => location.reload(), 800); }
+  else st.textContent = m ? '最新です' : '確認できませんでした(電波を確認)';
 });
 document.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => $(b.dataset.open).classList.add('show')));
 document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => $(b.dataset.close).classList.remove('show')));
@@ -468,7 +471,14 @@ loadLevel(save.level);
 // ---------- オフライン対応 ----------
 // 手元の確認用サーバー(localhost)では古い版が残らないよう登録しない
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
-  navigator.serviceWorker.register(`./sw.js?v=${APP_VERSION}`).catch(() => {});
+  navigator.serviceWorker.register(`./sw.js?v=${APP_VERSION}`, { updateViaCache: 'none' }).catch(() => {});
+  // 新しい仕組みに入れ替わったら、一度だけ読み直して新しい版を表示する
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloaded) return;
+    reloaded = true;
+    location.reload();
+  });
 }
 
 // 動作確認用
