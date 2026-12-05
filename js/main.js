@@ -18,8 +18,8 @@ const COLORS = {
   arrow: 0x1f3a8a, wrong: 0xe11d48, blue: 0x0ea5e9, gold: 0xf59e0b,
 };
 const LIFT = 0.025;     // 矢印を面から浮かせる量
-const WIDTH = 0.26;     // 線の太さ(1マス=1)
-const HEAD_W = 0.62, HEAD_L = 0.42;
+const WIDTH = 0.22;     // 線の太さ(1マス=1)
+const HEAD_W = 0.5, HEAD_L = 0.34;
 
 // ---------- three.js の準備 ----------
 const canvas = document.getElementById('c');
@@ -35,11 +35,11 @@ camLight.position.set(0.4, 0.8, 1);
 camera.add(camLight);
 
 const controls = new TrackballControls(camera, canvas);
-controls.rotateSpeed = 4.0;
+controls.rotateSpeed = 2.2;   // 指の動きに対する回転量(小さいほど重い)
 controls.zoomSpeed = 1.2;
 controls.noPan = true;
 controls.staticMoving = false;
-controls.dynamicDampingFactor = 0.14;
+controls.dynamicDampingFactor = 0.3;  // 指を離した後の惰性(大きいほど早く止まる)
 
 const world = new THREE.Group();
 scene.add(world);
@@ -150,32 +150,37 @@ function appendFlight(S, path, tr) {
   path.total += far;
 }
 
-// 経路の [s0, s1] の部分を、平たいリボン+矢じりにする
-const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), side = new THREE.Vector3(), dirV = new THREE.Vector3();
+// 経路の [s0, s1] の部分を、平たいリボン+矢じりにする。
+// 線分は端を伸ばさない(角から飛び出さないように)。
+// 同じ面の中で曲がる所だけ、つなぎ目に正方形を置いてすき間を埋める。
+// 面をまたぐ所は、線の幅の向きが両側で一致するので、そのままぴったりつながる。
 function ribbonGeometry(path, s0, s1, geo) {
   const pos = [];
-  let acc = 0, lastDir = null, lastN = null, lastB = null;
+  const quad = (p1, p2, p3, p4) => pos.push(p1.x, p1.y, p1.z, p2.x, p2.y, p2.z, p3.x, p3.y, p3.z, p3.x, p3.y, p3.z, p2.x, p2.y, p2.z, p4.x, p4.y, p4.z);
+  let acc = 0, prev = null;
   for (const sg of path.segs) {
     const a0 = acc, a1 = acc + sg.len;
     acc = a1;
     if (a1 <= s0 || a0 >= s1) continue;
     const t0 = Math.max(0, (s0 - a0) / sg.len), t1 = Math.min(1, (s1 - a0) / sg.len);
-    tmpA.lerpVectors(sg.a, sg.b, t0); tmpB.lerpVectors(sg.a, sg.b, t1);
-    dirV.subVectors(sg.b, sg.a).normalize();
-    side.crossVectors(dirV, sg.n).normalize().multiplyScalar(WIDTH / 2);
-    // つなぎ目が欠けないよう両端を少し伸ばす
-    const ext = WIDTH / 2;
-    const isEnd = a1 >= s1 - 1e-6;
-    const a = tmpA.clone().addScaledVector(dirV, -ext), b = tmpB.clone().addScaledVector(dirV, isEnd ? 0 : ext);
-    const p1 = a.clone().add(side), p2 = a.clone().sub(side), p3 = b.clone().add(side), p4 = b.clone().sub(side);
-    pos.push(p1.x, p1.y, p1.z, p2.x, p2.y, p2.z, p3.x, p3.y, p3.z, p3.x, p3.y, p3.z, p2.x, p2.y, p2.z, p4.x, p4.y, p4.z);
-    lastDir = dirV.clone(); lastN = sg.n; lastB = tmpB.clone();
+    const a = new THREE.Vector3().lerpVectors(sg.a, sg.b, t0);
+    const b = new THREE.Vector3().lerpVectors(sg.a, sg.b, t1);
+    const dir = new THREE.Vector3().subVectors(sg.b, sg.a).normalize();
+    const sd = new THREE.Vector3().crossVectors(dir, sg.n).normalize().multiplyScalar(WIDTH / 2);
+    quad(a.clone().add(sd), a.clone().sub(sd), b.clone().add(sd), b.clone().sub(sd));
+    // 同じ面で向きが変わるつなぎ目 → 正方形で埋める
+    if (prev && t0 === 0 && prev.n.equals(sg.n) && prev.dir.dot(dir) < 0.99) {
+      const u = dir.clone().multiplyScalar(WIDTH / 2);
+      const c = a;
+      quad(c.clone().add(sd).sub(u), c.clone().sub(sd).sub(u), c.clone().add(sd).add(u), c.clone().sub(sd).add(u));
+    }
+    prev = { n: sg.n, dir, b, sd };
   }
-  if (lastB) {
-    const sd = new THREE.Vector3().crossVectors(lastDir, lastN).normalize().multiplyScalar(HEAD_W / 2);
-    const base = lastB.clone().addScaledVector(lastDir, -0.08);
-    const tip = lastB.clone().addScaledVector(lastDir, HEAD_L);
-    const l = base.clone().add(sd), r = base.clone().sub(sd);
+  if (prev) {
+    const hs = prev.sd.clone().normalize().multiplyScalar(HEAD_W / 2);
+    const base = prev.b.clone().addScaledVector(prev.dir, -0.02);
+    const tip = prev.b.clone().addScaledVector(prev.dir, HEAD_L);
+    const l = base.clone().add(hs), r = base.clone().sub(hs);
     pos.push(l.x, l.y, l.z, r.x, r.y, r.z, tip.x, tip.y, tip.z);
   }
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));

@@ -1,16 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" fill="#bccbe6"/>
-  <polygon points="256,86 418,180 256,274 94,180" fill="#ffffff"/>
-  <polygon points="94,180 256,274 256,446 94,352" fill="#e3e9f5"/>
-  <polygon points="418,180 256,274 256,446 418,352" fill="#cfd8ec"/>
-  <g stroke="#1f3a8a" stroke-width="16" stroke-linecap="round" fill="none">
-    <polyline points="176,180 256,226 316,191"/>
-    <polyline points="130,262 130,320 196,358"/>
-    <polyline points="300,300 380,254 380,320"/>
-  </g>
-  <g fill="#1f3a8a">
-    <polygon points="344,175 304,180 322,206"/>
-    <polygon points="220,384 186,369 206,344"/>
-    <polygon points="380,350 364,318 396,318"/>
-  </g>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><rect width="1024" height="1024" fill="#bccbe6"/><polygon points="512.0,250.0 798.0,415.0 512.0,580.0 226.0,415.0" fill="#ffffff"/><polygon points="226.0,415.0 512.0,580.0 512.0,910.0 226.0,745.0" fill="#eef2fa"/><polygon points="512.0,580.0 798.0,415.0 798.0,745.0 512.0,910.0" fill="#dde5f4"/><line x1="512" y1="580" x2="512" y2="910" stroke="#f59e0b" stroke-width="16" stroke-linecap="round"/><line x1="226.0" y1="415.0" x2="512.0" y2="250.0" stroke="#0ea5e9" stroke-width="16" stroke-linecap="round"/><polygon points="441.9,480.2 748.0,303.6 780.8,322.6 832.3,230.2 672.2,259.9 705.0,278.9 399.0,455.4" fill="#1f3a8a" stroke="#1f3a8a" stroke-width="6" stroke-linejoin="round"/></svg>

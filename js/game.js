@@ -152,13 +152,14 @@ const PATTERNS = {
 // 段の中では難しさは同じで、形だけが変わる。
 export const MAX_LEVEL = 30;
 const TIERS = [
-  // shapes: 'cube:n' | 'box:w,h,d' | パターン名。u = 箱1個の大きさ
-  { name: '立方体',     shapes: ['cube:3', 'cube:3', 'cube:3', 'cube:3', 'cube:3'], maxLen: 4,  tangle: 0.0,  blue: 0, gold: 0, lives: 5 },
-  { name: '立方体',     shapes: ['cube:4', 'cube:4', 'box:5,4,4', 'cube:4', 'box:4,5,4'], maxLen: 6, tangle: 0.15, blue: 0, gold: 0, lives: 5 },
-  { name: '直方体',     shapes: ['box:6,5,5', 'box:7,4,5', 'box:5,6,6', 'box:8,4,4', 'box:6,6,6'], maxLen: 8, tangle: 0.3, blue: 0, gold: 0, lives: 5 },
-  { name: '組み立て形', shapes: ['L', 'T', 'L', 'T', 'U'], u: 3, maxLen: 8, tangle: 0.45, blue: 2, gold: 0, lives: 4 },
-  { name: '組み立て形', shapes: ['stairs', 'L3', 'plus', 'U', 'tower'], u: 4, maxLen: 10, tangle: 0.6, blue: 4, gold: 0, lives: 4 },
-  { name: '組み立て形', shapes: ['bridge', 'corner', 'zig', 'stairs', 'plus'], u: 4, maxLen: 12, tangle: 0.75, blue: 5, gold: 3, lives: 3 },
+  // shapes: 'cube:n' | 'box:w,h,d' | パターン名。u = 箱1個の大きさ(マス数)
+  // 後の段ほどマスが細かい → 画面上の線は細く、矢印は多くなる。ハートは段が上がると増える。
+  { name: '立方体',     shapes: ['cube:5', 'cube:5', 'cube:5', 'cube:5', 'cube:5'], maxLen: 5,  tangle: 0.1,  blue: 0, gold: 0, lives: 2 },
+  { name: '立方体',     shapes: ['cube:6', 'box:7,6,6', 'cube:6', 'box:6,7,6', 'cube:7'], maxLen: 7, tangle: 0.25, blue: 0, gold: 0, lives: 2 },
+  { name: '直方体',     shapes: ['box:9,7,7', 'box:10,6,7', 'box:8,8,8', 'box:11,6,6', 'box:9,8,8'], maxLen: 9, tangle: 0.4, blue: 0, gold: 0, lives: 3 },
+  { name: '組み立て形', shapes: ['L', 'T', 'L', 'T', 'U'], u: 5, maxLen: 10, tangle: 0.5, blue: 2, gold: 0, lives: 3 },
+  { name: '組み立て形', shapes: ['stairs', 'L3', 'plus', 'U', 'tower'], u: 6, maxLen: 12, tangle: 0.65, blue: 4, gold: 0, lives: 4 },
+  { name: '組み立て形', shapes: ['bridge', 'corner', 'zig', 'stairs', 'plus'], u: 6, maxLen: 14, tangle: 0.8, blue: 5, gold: 3, lives: 5 },
 ];
 
 export function levelConfig(level) {
@@ -179,8 +180,41 @@ export function levelConfig(level) {
 // ---------- 盤面の自動生成 ----------
 // 逆順に置いていく:新しい矢印は、すでに置いた矢印にぶつからず外へ出られる場合だけ置く。
 // → 置いた順の逆に外せば必ず解ける。
+// 難しさの評価:毎回「今外せる矢印」を全部外したとき何手番かかるか(深さ)と、
+// 最初に外せる矢印の割合。深いほど・割合が低いほど難しい。
+export function evaluate(g) {
+  const { S, arrows, edgesMark } = g;
+  const occ = new Int32Array(S.cells.length).fill(-1);
+  arrows.forEach((a) => a.cells.forEach((c) => (occ[c] = a.id)));
+  const left = new Set(arrows.map((a) => a.id));
+  let depth = 0, firstFree = 0;
+  while (left.size) {
+    const free = [...left].filter((i) => trace(S, arrows[i].cells[arrows[i].cells.length - 1], arrows[i].dir, edgesMark, occ, new Set(arrows[i].cells)).ok);
+    if (!free.length) return { depth: -1, freeRatio: 1 };
+    if (!depth) firstFree = free.length;
+    depth++;
+    free.forEach((i) => { arrows[i].cells.forEach((c) => (occ[c] = -1)); left.delete(i); });
+  }
+  return { depth, freeRatio: firstFree / arrows.length };
+}
+
+// 候補をいくつも作り、いちばん難しい盤面を採用する(後の段ほど候補を多く)
 export function generate(cfg) {
-  const rng = mulberry32(cfg.seed);
+  const count = 1 + Math.round(cfg.tangle * 15);
+  let best = null;
+  for (let i = 0; i < count; i++) {
+    const g = generateOnce(cfg, cfg.seed + i * 7777);
+    const e = evaluate(g);
+    if (e.depth < 0) continue;
+    const score = e.depth + 12 * (1 - e.freeRatio) + g.arrows.length * 0.03;
+    if (!best || score > best.score) best = { g, score, e };
+  }
+  best.g.stats = best.e;
+  return best.g;
+}
+
+function generateOnce(cfg, seed) {
+  const rng = mulberry32(seed);
   const S = new Surface(cfg.boxes);
 
   // 色つきの角
@@ -197,8 +231,10 @@ export function generate(cfg) {
   const tryGrow = (start) => {
     const startDirs = shuffle(S.tangentDirs(S.cells[start].n).slice(), rng);
     let best = null;
-    const tries = 1 + Math.round(cfg.tangle * 3);
-    for (const sd of startDirs.slice(0, tries)) {
+    // 後半ほど候補を多く試し、いちばん「ふさぐ」形を選ぶ
+    const tries = 2 + Math.round(cfg.tangle * 6);
+    for (let attempt = 0; attempt < tries; attempt++) {
+      const sd = startDirs[attempt % startDirs.length];
       const target = cfg.minLen + Math.floor(rng() * (cfg.maxLen - cfg.minLen + 1));
       const cells = [start], dirs = [sd];
       const inPath = new Set([start]);
@@ -207,7 +243,8 @@ export function generate(cfg) {
         const c = S.cells[cells[cells.length - 1]];
         // まっすぐを優先、たまに曲がる
         const opts = shuffle(S.tangentDirs(c.n).filter((x) => x !== neg(cur.dir)), rng);
-        if (rng() < 0.6) { opts.splice(opts.indexOf(cur.dir), 1); opts.unshift(cur.dir); }
+        // 後半ほど曲がりくねる
+        if (rng() < 0.65 - 0.4 * cfg.tangle) { opts.splice(opts.indexOf(cur.dir), 1); opts.unshift(cur.dir); }
         let moved = false;
         for (const od of opts) {
           const s = S.step(cur.p, cur.n, od);
@@ -224,7 +261,12 @@ export function generate(cfg) {
         const body = cells.slice(0, len);
         const tr = trace(S, body[len - 1], dirs[len - 1], edgesMark, occ, new Set(body));
         if (tr.ok) {
-          const score = len + cfg.tangle * 2.5 * tr.steps.length + rng();
+          // blocks = この矢印がふさぐ「先に置いた矢印の通り道」の数。多いほど外す順番が深くなる
+          let blocks = 0;
+          for (const c of body) blocks += lane[c];
+          let turns = 0;
+          for (let i = 2; i < len; i++) if (dirs[i] !== dirs[i - 1] && S.cells[body[i]].n === S.cells[body[i - 1]].n) turns++;
+          const score = len + cfg.tangle * (6 * blocks + 1.5 * tr.steps.length + 1.5 * turns) + rng();
           if (!best || score > best.score) best = { cells: body, dir: dirs[len - 1], score };
           break;
         }
