@@ -162,3 +162,16 @@ ul.doc { padding-left: 34px; }
   .pill-btn { font-size: 17px; padding: 13px 22px; }
 }
 .text-btn:disabled { opacity: .5; }
+
+/* 難しい面の札(難関・超難関・超絶難関) */
+#level { display: inline-flex; align-items: center; gap: 8px; }
+.rank { font-size: 13px; font-weight: 800; color: #fff; border-radius: 6px; padding: 3px 8px; letter-spacing: .02em; }
+.rank-4 { background: #f08c00; }
+.rank-7 { background: #e03131; }
+.rank-10 { background: linear-gradient(135deg, #7048e8, #c2255c); box-shadow: 0 0 0 2px rgba(112, 72, 232, .25); }
+#level, .rank { white-space: nowrap; }
+@media (max-width: 400px) {
+  #level { padding: 6px 10px; font-size: 15px; gap: 6px; }
+  .rank { font-size: 11px; padding: 2px 6px; }
+  #hearts { font-size: 16px; padding: 4px 10px; letter-spacing: 1px; }
+}

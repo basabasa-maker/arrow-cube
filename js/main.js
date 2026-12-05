@@ -351,8 +351,9 @@ document.addEventListener('gesturestart', (e) => e.preventDefault());
 // ---------- 画面(HUD・ダイアログ) ----------
 const $ = (id) => document.getElementById(id);
 function updateHud() {
-  $('level').textContent = `Level ${save.level}`;
-  const max = levelConfig(save.level).lives;
+  const cfgNow = levelConfig(save.level);
+  $('level').innerHTML = `Level ${save.level}` + (cfgNow.label ? ` <span class="rank rank-${cfgNow.tier}">${cfgNow.label}</span>` : '');
+  const max = cfgNow.lives;
   $('hearts').innerHTML = Array.from({ length: max }, (_, i) =>
     `<span class="heart ${i < hearts ? 'on' : 'off'}">♥</span>`).join('');
   $('count').textContent = remaining;
@@ -383,7 +384,8 @@ function onFail() {
 function showLevelHint(cfg) {
   const el = $('hint');
   let text = '';
-  if (cfg.level <= 2) text = 'タップで矢印が飛ぶ。ドラッグで回転。ぶつかるとハートが減る';
+  if (cfg.final) text = `集大成【${cfg.label}】`;
+  else if (cfg.level <= 2) text = 'タップで矢印が飛ぶ。ドラッグで回転。ぶつかるとハートが減る';
   else {
     const parts = [];
     if (cfg.blue && !save.seenBlue) { parts.push('青い角:矢印は角を回り込んで進む'); save.seenBlue = true; }
