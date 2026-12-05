@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <title>アローキューブ</title>
+  <meta name="description" content="立体の表面の矢印を、ぶつからない順に飛ばしていくパズル">
+  <meta name="theme-color" content="#bccbe6">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="アローキューブ">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="css/style.css">
+  <script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
+</head>
+<body>
+  <canvas id="c" aria-label="パズルの盤面"></canvas>
+
+  <header id="hud">
+    <div class="hud-row">
+      <div id="level" class="pill">Level 1</div>
+      <div id="hearts" class="pill" aria-label="残りのハート"></div>
+      <button id="btn-settings" class="icon-btn" aria-label="設定">
+        <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.4-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.3h-4l-.4 2.7a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.4L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.4 2.5-1a7.4 7.4 0 0 0 1.7 1l.4 2.7h4l.4-2.7a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.4zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg>
+      </button>
+    </div>
+    <div class="hud-row center">
+      <div class="pill count"><span class="up">↑</span><span id="count">0</span></div>
+    </div>
+    <div class="legend">
+      <span id="legend-blue" hidden><i class="sw blue"></i>回り込む</span>
+      <span id="legend-gold" hidden><i class="sw gold"></i>空へ飛ぶ</span>
+    </div>
+  </header>
+
+  <div id="hint"></div>
+
+  <footer id="bottom">
+    <button id="btn-view" class="pill-btn">視点を戻す</button>
+    <button id="btn-restart" class="pill-btn">やり直す</button>
+  </footer>
+
+  <!-- クリア -->
+  <div id="ov-clear" class="overlay" role="dialog" aria-modal="true">
+    <div class="card">
+      <h2 id="clear-level">クリア</h2>
+      <p>すべての矢印を飛ばしました</p>
+      <button id="btn-next" class="primary">次のレベルへ</button>
+    </div>
+  </div>
+
+  <!-- 失敗 -->
+  <div id="ov-fail" class="overlay" role="dialog" aria-modal="true">
+    <div class="card">
+      <h2>ハートがなくなりました</h2>
+      <p>同じ盤面でもう一度挑戦できます</p>
+      <button id="btn-retry" class="primary">もう一度</button>
+    </div>
+  </div>
+
+  <!-- 設定 -->
+  <div id="ov-settings" class="overlay sheet" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="card">
+      <div class="sheet-head">
+        <h2 id="settings-title">設定</h2>
+        <button id="btn-close-settings" class="text-btn">閉じる</button>
+      </div>
+
+      <div class="group">
+        <label class="row"><span>効果音</span><input id="set-sound" type="checkbox" class="switch"></label>
+      </div>
+
+      <div class="group">
+        <div class="row"><span>レベルを選ぶ</span>
+          <span class="stepper"><button id="lv-minus" aria-label="前のレベル">−</button><b id="pick-level">1</b><button id="lv-plus" aria-label="次のレベル">＋</button><button id="lv-go" class="small-primary">開く</button></span>
+        </div>
+        <div class="row sub"><span>到達レベル</span><span id="max-level">1</span></div>
+      </div>
+
+      <div class="group">
+        <button class="row link" data-open="ov-howto"><span>遊び方</span><span class="chev">›</span></button>
+        <button class="row link" data-open="ov-privacy"><span>プライバシーポリシー</span><span class="chev">›</span></button>
+        <button class="row link" data-open="ov-license"><span>ライセンス</span><span class="chev">›</span></button>
+      </div>
+
+      <div class="group">
+        <div class="row"><span>バージョン</span><span id="app-version"></span></div>
+        <button class="row link" data-open="ov-changelog"><span>更新履歴</span><span class="chev">›</span></button>
+        <div class="row"><button id="btn-update" class="text-btn">更新を確認</button><span id="update-status" class="muted"></span></div>
+      </div>
+
+      <div class="group">
+        <button id="btn-reset-data" class="row link danger"><span>進行状況を消す</span></button>
+      </div>
+    </div>
+  </div>
+
+  <div id="ov-howto" class="overlay sheet"><div class="card">
+    <div class="sheet-head"><h2>遊び方</h2><button class="text-btn" data-close="ov-howto">閉じる</button></div>
+    <ul class="doc">
+      <li>矢印をタップすると、矢印の向きへ線ごと進み、外へ飛んでいきます。</li>
+      <li>進む先に別の矢印があると、ぶつかって戻ります。ハートが1つ減ります。</li>
+      <li>すべての矢印を飛ばすとクリアです。</li>
+      <li>ドラッグで立体を回せます。2本指でつまむと拡大・縮小できます。</li>
+      <li>青い角:矢印は角で外へ出ず、回り込んで隣の面を進みます。</li>
+      <li>金の角:矢印はそこで空へまっすぐ飛び立ちます。</li>
+    </ul>
+  </div></div>
+
+  <div id="ov-privacy" class="overlay sheet"><div class="card">
+    <div class="sheet-head"><h2>プライバシーポリシー</h2><button class="text-btn" data-close="ov-privacy">閉じる</button></div>
+    <div class="doc">
+      <p>このアプリは、個人情報を集めません。外部への送信、広告、アクセス解析も行いません。</p>
+      <p>遊んだレベルと設定は、この端末の中にだけ保存します。設定の「進行状況を消す」で削除できます。</p>
+    </div>
+  </div></div>
+
+  <div id="ov-license" class="overlay sheet"><div class="card">
+    <div class="sheet-head"><h2>ライセンス</h2><button class="text-btn" data-close="ov-license">閉じる</button></div>
+    <div class="doc">
+      <p><b>three.js</b>(r187)<br>MIT License / Copyright © 2010-2026 three.js authors</p>
+      <p>全文は vendor/THREE-LICENSE.txt に同梱しています。</p>
+    </div>
+  </div></div>
+
+  <div id="ov-changelog" class="overlay sheet"><div class="card">
+    <div class="sheet-head"><h2>更新履歴</h2><button class="text-btn" data-close="ov-changelog">閉じる</button></div>
+    <div id="changelog" class="doc"></div>
+  </div></div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

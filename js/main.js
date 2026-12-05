@@ -1,0 +1,472 @@
+import * as THREE from 'three';
+import { TrackballControls } from '../vendor/TrackballControls.js';
+import { DIRS, generate, levelConfig, trace, MAX_LEVEL } from './game.js';
+import { APP_VERSION, BUILD_DATE, CHANGELOG } from './version.js';
+import { sfx, unlockAudio, setSound } from './audio.js';
+
+// ---------- 保存データ ----------
+const STORE_KEY = 'arrowcube.save.v1';
+const save = Object.assign({ level: 1, maxLevel: 1, sound: true, seenGold: false, seenBlue: false },
+  JSON.parse(localStorage.getItem(STORE_KEY) || '{}'));
+const persist = () => localStorage.setItem(STORE_KEY, JSON.stringify(save));
+setSound(save.sound);
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+
+// ---------- 見た目の定数 ----------
+const COLORS = {
+  bg: 0xbccbe6, face: 0xf7f9fd, outline: 0xc3cde0,
+  arrow: 0x1f3a8a, wrong: 0xe11d48, blue: 0x0ea5e9, gold: 0xf59e0b,
+};
+const LIFT = 0.025;     // 矢印を面から浮かせる量
+const WIDTH = 0.26;     // 線の太さ(1マス=1)
+const HEAD_W = 0.62, HEAD_L = 0.42;
+
+// ---------- three.js の準備 ----------
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 3));
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(COLORS.bg);
+const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 500);
+scene.add(camera);
+scene.add(new THREE.AmbientLight(0xffffff, 1.6));
+const camLight = new THREE.DirectionalLight(0xffffff, 1.4);
+camLight.position.set(0.4, 0.8, 1);
+camera.add(camLight);
+
+const controls = new TrackballControls(camera, canvas);
+controls.rotateSpeed = 4.0;
+controls.zoomSpeed = 1.2;
+controls.noPan = true;
+controls.staticMoving = false;
+controls.dynamicDampingFactor = 0.14;
+
+const world = new THREE.Group();
+scene.add(world);
+
+// ---------- 状態 ----------
+let G = null;            // 生成した盤面
+let occ = null;          // マス → 矢印番号
+let arrowObjs = [];      // 矢印ごとの描画と経路
+let surfaceMesh = null;
+let hearts = 5, remaining = 0, busyEnd = false;
+let fitRadius = 5;
+const anims = new Set();
+
+// ---------- 形の作図 ----------
+const v3 = (a) => new THREE.Vector3(a[0], a[1], a[2]);
+function cellCenter(c) {
+  const n = DIRS[c.n];
+  return new THREE.Vector3(c.p[0] + 0.5 + n[0] * 0.5, c.p[1] + 0.5 + n[1] * 0.5, c.p[2] + 0.5 + n[2] * 0.5);
+}
+
+function buildSurfaceMesh(S) {
+  const pos = [], nor = [];
+  for (const c of S.cells) {
+    const n = DIRS[c.n];
+    const a = c.n >> 1;
+    const u = [0, 0, 0], w = [0, 0, 0];
+    u[(a + 1) % 3] = 0.5; w[(a + 2) % 3] = 0.5;
+    const cc = cellCenter(c);
+    const q = (su, sw) => [cc.x + u[0] * su + w[0] * sw, cc.y + u[1] * su + w[1] * sw, cc.z + u[2] * su + w[2] * sw];
+    let quad = [q(-1, -1), q(1, -1), q(1, 1), q(-1, -1), q(1, 1), q(-1, 1)];
+    // 向きを外向きにそろえる
+    const e1 = v3(quad[1]).sub(v3(quad[0])), e2 = v3(quad[2]).sub(v3(quad[0]));
+    if (e1.cross(e2).dot(v3(n)) < 0) quad = [quad[0], quad[2], quad[1], quad[3], quad[5], quad[4]];
+    quad.forEach((p) => { pos.push(...p); nor.push(...n); });
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({
+    color: COLORS.face, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+  }));
+  const edges = new THREE.LineSegments(new THREE.EdgesGeometry(g, 1),
+    new THREE.LineBasicMaterial({ color: COLORS.outline }));
+  return { mesh: m, edges };
+}
+
+function buildEdgeMarks(S, marks) {
+  const group = new THREE.Group();
+  for (const color of ['blue', 'gold']) {
+    const keys = [...marks].filter(([, v]) => v === color).map(([k]) => k);
+    if (!keys.length) continue;
+    const geo = new THREE.BoxGeometry(1.0, 0.16, 0.16);
+    const mesh = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ color: COLORS[color] }), keys.length);
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(1, 1, 1);
+    keys.forEach((k, i) => {
+      const e = S.edges.get(k);
+      const p = new THREE.Vector3(e.mid[0] / 2, e.mid[1] / 2, e.mid[2] / 2);
+      q.identity();
+      if (e.axis === 1) q.setFromEuler(new THREE.Euler(0, 0, Math.PI / 2));
+      if (e.axis === 2) q.setFromEuler(new THREE.Euler(0, Math.PI / 2, 0));
+      m4.compose(p, q, s);
+      mesh.setMatrixAt(i, m4);
+    });
+    group.add(mesh);
+  }
+  return group;
+}
+
+// ---------- 矢印の経路(線分の並び) ----------
+// cells: マス番号の列。返り値 {segs:[{a,b,n,len}], cellArc:[各マス中心までの長さ], total}
+function buildPath(S, cells) {
+  const segs = [], cellArc = [0];
+  let total = 0;
+  const push = (a, b, n) => {
+    const len = a.distanceTo(b);
+    if (len < 1e-6) return;
+    segs.push({ a, b, n, len }); total += len;
+  };
+  for (let i = 1; i < cells.length; i++) {
+    const A = S.cells[cells[i - 1]], B = S.cells[cells[i]];
+    const nA = v3(DIRS[A.n]), nB = v3(DIRS[B.n]);
+    const cA = cellCenter(A).addScaledVector(nA, LIFT), cB = cellCenter(B).addScaledVector(nB, LIFT);
+    if (A.n === B.n) {
+      push(cA, cB, nA);
+    } else {
+      const same = A.p[0] === B.p[0] && A.p[1] === B.p[1] && A.p[2] === B.p[2];
+      const dir = same ? nB.clone() : nB.clone().negate();
+      const M = cellCenter(A).addScaledVector(dir, 0.5).addScaledVector(nA, LIFT).addScaledVector(nB, LIFT);
+      push(cA, M, nA); push(M, cB, nB);
+    }
+    cellArc.push(total);
+  }
+  return { segs, cellArc, total };
+}
+
+function appendFlight(S, path, tr) {
+  const last = path.segs.length ? path.segs[path.segs.length - 1].b : null;
+  const c = S.cells[tr.endCell];
+  const start = last || cellCenter(c).addScaledVector(v3(DIRS[c.n]), LIFT);
+  const n = v3(DIRS[tr.lastN]), d = v3(DIRS[tr.lastDir]);
+  const far = 60;
+  if (tr.exit === 'flat') {
+    path.segs.push({ a: start, b: start.clone().addScaledVector(d, far), n, len: far });
+  } else {
+    // 金の角:面から真上へ飛び立つ
+    path.segs.push({ a: start, b: start.clone().addScaledVector(n, far), n: d, len: far });
+  }
+  path.total += far;
+}
+
+// 経路の [s0, s1] の部分を、平たいリボン+矢じりにする
+const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), side = new THREE.Vector3(), dirV = new THREE.Vector3();
+function ribbonGeometry(path, s0, s1, geo) {
+  const pos = [];
+  let acc = 0, lastDir = null, lastN = null, lastB = null;
+  for (const sg of path.segs) {
+    const a0 = acc, a1 = acc + sg.len;
+    acc = a1;
+    if (a1 <= s0 || a0 >= s1) continue;
+    const t0 = Math.max(0, (s0 - a0) / sg.len), t1 = Math.min(1, (s1 - a0) / sg.len);
+    tmpA.lerpVectors(sg.a, sg.b, t0); tmpB.lerpVectors(sg.a, sg.b, t1);
+    dirV.subVectors(sg.b, sg.a).normalize();
+    side.crossVectors(dirV, sg.n).normalize().multiplyScalar(WIDTH / 2);
+    // つなぎ目が欠けないよう両端を少し伸ばす
+    const ext = WIDTH / 2;
+    const isEnd = a1 >= s1 - 1e-6;
+    const a = tmpA.clone().addScaledVector(dirV, -ext), b = tmpB.clone().addScaledVector(dirV, isEnd ? 0 : ext);
+    const p1 = a.clone().add(side), p2 = a.clone().sub(side), p3 = b.clone().add(side), p4 = b.clone().sub(side);
+    pos.push(p1.x, p1.y, p1.z, p2.x, p2.y, p2.z, p3.x, p3.y, p3.z, p3.x, p3.y, p3.z, p2.x, p2.y, p2.z, p4.x, p4.y, p4.z);
+    lastDir = dirV.clone(); lastN = sg.n; lastB = tmpB.clone();
+  }
+  if (lastB) {
+    const sd = new THREE.Vector3().crossVectors(lastDir, lastN).normalize().multiplyScalar(HEAD_W / 2);
+    const base = lastB.clone().addScaledVector(lastDir, -0.08);
+    const tip = lastB.clone().addScaledVector(lastDir, HEAD_L);
+    const l = base.clone().add(sd), r = base.clone().sub(sd);
+    pos.push(l.x, l.y, l.z, r.x, r.y, r.z, tip.x, tip.y, tip.z);
+  }
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.computeBoundingSphere();
+}
+
+function makeArrowObj(S, a) {
+  const path = buildPath(S, a.cells);
+  const geo = new THREE.BufferGeometry();
+  const mat = new THREE.MeshBasicMaterial({ color: COLORS.arrow, side: THREE.DoubleSide, transparent: true });
+  const mesh = new THREE.Mesh(geo, mat);
+  const len = path.total;
+  ribbonGeometry(path, 0, len, geo);
+  world.add(mesh);
+  return { a, mesh, geo, mat, len, gone: false, moving: false };
+}
+
+// ---------- レベルの読み込み ----------
+function clearWorld() {
+  world.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
+  world.clear();
+  anims.clear();
+}
+
+function loadLevel(level) {
+  level = Math.max(1, Math.min(MAX_LEVEL, level));
+  clearWorld();
+  save.level = level; persist();
+  const cfg = levelConfig(level);
+  G = generate(cfg);
+  const S = G.S;
+  occ = new Int32Array(S.cells.length).fill(-1);
+  G.arrows.forEach((a) => a.cells.forEach((c) => (occ[c] = a.id)));
+
+  const sm = buildSurfaceMesh(S);
+  surfaceMesh = sm.mesh;
+  world.add(sm.mesh, sm.edges, buildEdgeMarks(S, G.edgesMark));
+  arrowObjs = G.arrows.map((a) => makeArrowObj(S, a));
+  world.position.set(-S.size[0] / 2, -S.size[1] / 2, -S.size[2] / 2);
+
+  hearts = cfg.lives; remaining = G.arrows.length; busyEnd = false;
+  fitRadius = 0.5 * Math.hypot(...S.size);
+  resetView();
+  updateHud();
+  hideOverlays();
+  showLevelHint(cfg);
+}
+
+function resetView() {
+  const dir = new THREE.Vector3(1, 0.85, 1.5).normalize();
+  camera.up.set(0, 1, 0);
+  controls.target.set(0, 0, 0);
+  camera.position.copy(dir.multiplyScalar(fitDistance()));
+  camera.lookAt(0, 0, 0);
+  controls.minDistance = fitRadius * 1.15;
+  controls.maxDistance = fitRadius * 6;
+}
+
+function fitDistance() {
+  const vfov = THREE.MathUtils.degToRad(camera.fov);
+  const hfov = 2 * Math.atan(Math.tan(vfov / 2) * camera.aspect);
+  const f = Math.min(vfov, hfov);
+  return (fitRadius / Math.sin(f / 2)) * 0.95;
+}
+
+// ---------- タップ ----------
+const ray = new THREE.Raycaster();
+function pickArrow(clientX, clientY) {
+  const r = canvas.getBoundingClientRect();
+  const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+  const hit = ray.intersectObject(surfaceMesh, false)[0];
+  if (!hit) return null;
+  const S = G.S;
+  const local = world.worldToLocal(hit.point.clone());
+  const n = hit.face.normal;
+  const ni = Math.abs(n.x) > 0.5 ? (n.x > 0 ? 0 : 1) : Math.abs(n.y) > 0.5 ? (n.y > 0 ? 2 : 3) : (n.z > 0 ? 4 : 5);
+  const nv = DIRS[ni];
+  const p = [Math.floor(local.x - nv[0] * 0.5), Math.floor(local.y - nv[1] * 0.5), Math.floor(local.z - nv[2] * 0.5)];
+  const id = S.cellId(p, ni);
+  if (id < 0) return null;
+  if (occ[id] >= 0) return arrowObjs[occ[id]];
+  // 線が細いので、隣のマスも候補にする(タップ位置に近い方)
+  let best = null, bd = Infinity;
+  for (const d of S.tangentDirs(ni)) {
+    const s = S.step(p, ni, d);
+    const nid = S.cellId(s.p, s.n);
+    if (nid < 0 || occ[nid] < 0) continue;
+    const dist = cellCenter(S.cells[nid]).distanceTo(local);
+    if (dist < bd) { bd = dist; best = arrowObjs[occ[nid]]; }
+  }
+  return bd < 1.1 ? best : null;
+}
+
+function onTapArrow(o) {
+  if (!o || o.gone || o.moving || busyEnd) return;
+  const S = G.S, a = o.a;
+  const head = a.cells[a.cells.length - 1];
+  const tr = trace(S, head, a.dir, G.edgesMark, occ, new Set(a.cells));
+  const pathCells = a.cells.concat(tr.steps.map((s) => s.id));
+  const path = buildPath(S, pathCells);
+
+  if (tr.ok) {
+    tr.endCell = pathCells[pathCells.length - 1];
+    appendFlight(S, path, tr);
+    a.cells.forEach((c) => (occ[c] = -1));
+    o.gone = true; o.moving = true;
+    remaining--;
+    sfx.fly();
+    updateHud();
+    animate(o, path, (t) => 22 * t + 30 * t * t, 1.4, () => { world.remove(o.mesh); });
+    if (remaining === 0) { busyEnd = true; setTimeout(onClear, 750); }
+  } else {
+    // ぶつかる:ぶつかる手前まで進んで戻る
+    o.moving = true;
+    hearts--;
+    sfx.bonk();
+    flashWrong();
+    updateHud();
+    const stopAt = path.cellArc[path.cellArc.length - 1] - o.len + 0.38;
+    o.mat.color.setHex(COLORS.wrong);
+    const dur = 0.18 + stopAt * 0.03;
+    animate(o, path, (t) => {
+      const k = t / dur;
+      return k < 0.5 ? stopAt * easeOut(k * 2) : stopAt * (1 - easeIn((k - 0.5) * 2));
+    }, dur, () => {
+      o.moving = false;
+      setTimeout(() => { if (!o.gone) o.mat.color.setHex(COLORS.arrow); }, 600);
+    });
+    if (hearts <= 0) { busyEnd = true; setTimeout(onFail, 700); }
+  }
+}
+const easeOut = (x) => 1 - (1 - x) * (1 - x);
+const easeIn = (x) => x * x;
+
+function animate(o, path, offsetAt, duration, done) {
+  anims.add({ o, path, offsetAt, duration, done, t: 0 });
+}
+
+function stepAnims(dt) {
+  for (const an of anims) {
+    an.t = Math.min(an.duration, an.t + dt);
+    const off = an.offsetAt(an.t);
+    ribbonGeometry(an.path, off, off + an.o.len, an.o.geo);
+    if (an.o.gone) an.o.mat.opacity = Math.max(0, 1 - Math.max(0, an.t - an.duration * 0.55) / (an.duration * 0.45));
+    if (an.t >= an.duration) { anims.delete(an); an.done(); }
+  }
+}
+
+// タップと回転の区別
+let down = null, activePointers = 0;
+canvas.addEventListener('pointerdown', (e) => {
+  unlockAudio();
+  activePointers++;
+  down = activePointers === 1 ? { x: e.clientX, y: e.clientY, t: performance.now() } : null;
+});
+window.addEventListener('pointerup', (e) => {
+  activePointers = Math.max(0, activePointers - 1);
+  if (!down) return;
+  const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+  const dt = performance.now() - down.t;
+  down = null;
+  if (moved < 10 && dt < 450 && e.target === canvas) onTapArrow(pickArrow(e.clientX, e.clientY));
+});
+window.addEventListener('pointercancel', () => { activePointers = Math.max(0, activePointers - 1); down = null; });
+document.addEventListener('gesturestart', (e) => e.preventDefault());
+
+// ---------- 画面(HUD・ダイアログ) ----------
+const $ = (id) => document.getElementById(id);
+function updateHud() {
+  $('level').textContent = `Level ${save.level}`;
+  const max = levelConfig(save.level).lives;
+  $('hearts').innerHTML = Array.from({ length: max }, (_, i) =>
+    `<span class="heart ${i < hearts ? 'on' : 'off'}">♥</span>`).join('');
+  $('count').textContent = remaining;
+}
+
+function flashWrong() {
+  document.body.classList.remove('wrong');
+  void document.body.offsetWidth;
+  document.body.classList.add('wrong');
+}
+
+function hideOverlays() { document.querySelectorAll('.overlay').forEach((el) => el.classList.remove('show')); }
+
+function onClear() {
+  sfx.clear();
+  const isLast = save.level >= MAX_LEVEL;
+  save.maxLevel = Math.min(MAX_LEVEL, Math.max(save.maxLevel, save.level + 1));
+  persist();
+  $('clear-level').textContent = isLast ? `全${MAX_LEVEL}レベル クリア` : `Level ${save.level} クリア`;
+  $('btn-next').textContent = isLast ? 'レベル1から遊ぶ' : '次のレベルへ';
+  $('ov-clear').classList.add('show');
+}
+function onFail() {
+  sfx.fail();
+  $('ov-fail').classList.add('show');
+}
+
+function showLevelHint(cfg) {
+  const el = $('hint');
+  let text = '';
+  if (cfg.level <= 2) text = 'タップで矢印が飛ぶ。ドラッグで回転。ぶつかるとハートが減る';
+  else {
+    const parts = [];
+    if (cfg.blue && !save.seenBlue) { parts.push('青い角:矢印は角を回り込んで進む'); save.seenBlue = true; }
+    if (cfg.gold && !save.seenGold) { parts.push('金の角:矢印はそこで空へ飛び立つ'); save.seenGold = true; }
+    text = parts.join('\n');
+  }
+  persist();
+  el.textContent = text;
+  el.classList.toggle('show', !!text);
+  $('legend-blue').hidden = !cfg.blue;
+  $('legend-gold').hidden = !cfg.gold;
+}
+
+$('btn-next').addEventListener('click', () => loadLevel(save.level >= MAX_LEVEL ? 1 : save.level + 1));
+$('btn-retry').addEventListener('click', () => loadLevel(save.level));
+$('btn-restart').addEventListener('click', () => loadLevel(save.level));
+$('btn-view').addEventListener('click', resetView);
+
+// 設定
+$('btn-settings').addEventListener('click', openSettings);
+$('btn-close-settings').addEventListener('click', () => $('ov-settings').classList.remove('show'));
+let pickLevel = 1;
+function openSettings() {
+  $('set-sound').checked = save.sound;
+  pickLevel = save.level;
+  $('pick-level').textContent = pickLevel;
+  $('max-level').textContent = save.maxLevel;
+  $('ov-settings').classList.add('show');
+}
+$('set-sound').addEventListener('change', (e) => { save.sound = e.target.checked; setSound(save.sound); persist(); });
+$('lv-minus').addEventListener('click', () => { pickLevel = Math.max(1, pickLevel - 1); $('pick-level').textContent = pickLevel; });
+$('lv-plus').addEventListener('click', () => { pickLevel = Math.min(save.maxLevel, pickLevel + 1); $('pick-level').textContent = pickLevel; });
+$('lv-go').addEventListener('click', () => { $('ov-settings').classList.remove('show'); loadLevel(pickLevel); });
+$('btn-reset-data').addEventListener('click', () => {
+  if (!confirm('進行状況を消して、レベル1からやり直します。よろしいですか?')) return;
+  localStorage.removeItem(STORE_KEY);
+  location.reload();
+});
+$('btn-update').addEventListener('click', async () => {
+  const st = $('update-status');
+  if (!('serviceWorker' in navigator)) { st.textContent = 'この環境では確認できません'; return; }
+  st.textContent = '確認中…';
+  const reg = await navigator.serviceWorker.getRegistration();
+  if (!reg) { st.textContent = '最新です'; return; }
+  await reg.update();
+  if (reg.installing || reg.waiting) { st.textContent = '新しい版があります。再読み込みします'; setTimeout(() => location.reload(), 800); }
+  else st.textContent = '最新です';
+});
+document.querySelectorAll('[data-open]').forEach((b) => b.addEventListener('click', () => $(b.dataset.open).classList.add('show')));
+document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => $(b.dataset.close).classList.remove('show')));
+
+$('app-version').textContent = `${APP_VERSION}(${BUILD_DATE})`;
+$('changelog').innerHTML = CHANGELOG.map((c) =>
+  `<div class="cl"><div class="cl-h">${c.version}<span>${c.date}</span></div><ul>${c.notes.map((n) => `<li>${n}</li>`).join('')}</ul></div>`).join('');
+
+// ---------- 画面サイズ ----------
+function resize() {
+  const w = window.innerWidth, h = window.innerHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  controls.handleResize();
+  if (G) {
+    const d = camera.position.length();
+    const want = fitDistance();
+    if (Math.abs(d - want) / want > 0.02) camera.position.setLength(want);
+  }
+}
+window.addEventListener('resize', resize);
+
+// ---------- ループ ----------
+let last = performance.now();
+renderer.setAnimationLoop((now) => {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  controls.update();
+  stepAnims(dt);
+  renderer.render(scene, camera);
+});
+
+resize();
+loadLevel(save.level);
+
+// ---------- オフライン対応 ----------
+// 手元の確認用サーバー(localhost)では古い版が残らないよう登録しない
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register(`./sw.js?v=${APP_VERSION}`).catch(() => {});
+}
+
+// 動作確認用
+window.__game = { loadLevel, get G() { return G; }, get occ() { return occ; }, onTapArrow, arrowObjs: () => arrowObjs, camera, world };
