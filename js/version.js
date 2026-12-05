@@ -1,10 +1,18 @@
 // バージョン管理:修正したら APP_VERSION を上げ、CHANGELOG の先頭に追記する。
 // 規則:不具合修正 = 3桁目(1.0.0→1.0.1)、機能追加 = 2桁目(1.0.1→1.1.0)、大きな作り直し = 1桁目。
 // 版を上げるときは sw.js の SW_BUILD も同じ番号にする(端末側の入れ替えのきっかけになる)。
-export const APP_VERSION = '1.4.0';
+export const APP_VERSION = '1.4.1';
 export const BUILD_DATE = '2026-12-06';
 
 export const CHANGELOG = [
+  {
+    version: '1.4.1',
+    date: '2026-12-06',
+    notes: [
+      '面に残っていた空白をなくした(解ける順番を確かめながら、線を伸ばす・差し込む・付け替える)',
+      '数字の線の説明を「数字が0で動く」に変更',
+    ],
+  },
   {
     version: '1.4.0',
     date: '2026-12-06',

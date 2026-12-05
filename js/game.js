@@ -100,7 +100,7 @@ const edgeKey = (p, n, d) => `${2 * p[0] + 1 + n[0] + d[0]},${2 * p[1] + 1 + n[1
 // ---------- 矢印の進路 ----------
 // 頭から前へたどる。occ: マス→矢印番号(-1は空き)。selfSet: 自分の体のマス。
 // 戻り値 {ok, steps:[{id,kind}], exit:'flat'|'lift', blockedBy, blockedAt}
-export function trace(S, head, dir, edgesMark, occ, selfSet, ignoreId = -1) {
+export function trace(S, head, dir, edgesMark, occ, selfSet, ignoreId = -1, passable = null) {
   const steps = [];
   let p = S.cells[head].p, n = S.cells[head].n, d = dir;
   const limit = S.cells.length + 4;
@@ -115,7 +115,7 @@ export function trace(S, head, dir, edgesMark, occ, selfSet, ignoreId = -1) {
     if (s.kind === 'concave') return { ok: false, steps, reason: 'wall' };
     const id = S.cellId(s.p, s.n);
     if (selfSet && selfSet.has(id)) return { ok: false, steps, reason: 'self' };
-    if (occ[id] >= 0 && occ[id] !== ignoreId) return { ok: false, steps, blockedBy: occ[id], blockedAt: id };
+    if (occ[id] >= 0 && occ[id] !== ignoreId && !(passable && passable(occ[id]))) return { ok: false, steps, blockedBy: occ[id], blockedAt: id };
     steps.push({ id, kind: s.kind });
     p = s.p; n = s.n; d = s.dir;
     // 曲がり角マス:飛ぶ道がそのマスの矢印の向きへ曲がる
@@ -255,17 +255,183 @@ function unlocks(g) {
 // 候補をいくつも作り、いちばん難しい盤面を採用する(後の段ほど候補を多く)
 export function generate(cfg) {
   const count = cfg.candidates || 4;
-  let best = null;
+  const list = [];
   for (let i = 0; i < count; i++) {
     const g = generateOnce(cfg, cfg.seed + i * 7777);
     const e = evaluate(g);
     if (e.depth < 0) continue;
     const score = e.depth + 30 * (1 - e.freeRatio) + 15 * e.fill + g.arrows.length * 0.02 - 25 * (e.dirBias - 0.25);
-    if (!best || score > best.score) best = { g, score, e };
+    list.push({ g, score, e });
   }
+  // 難しい順に、穴を埋めてみる。穴が残らなかった盤面を優先して採る
+  list.sort((x, y) => y.score - x.score);
+  let best = null;
+  for (const c of list) {
+    plugHoles(c.g);
+    c.holes = countHoles(c.g);
+    if (!best || c.holes < best.holes) best = c;
+    if (c.holes === 0) break;
+  }
+  // それでも穴が残るときは、別の種で作り直して穴なしを探す(最大6回)
+  for (let i = count; best.holes > 0 && i < count + 6; i++) {
+    const g = generateOnce(cfg, cfg.seed + i * 7777);
+    if (evaluate(g).depth < 0) continue;
+    plugHoles(g);
+    const h = countHoles(g);
+    if (h < best.holes) best = { g, holes: h };
+  }
+  mergeShorts(best.g);
+  best.e = evaluate(best.g);
   assignIce(best.g, cfg.ice || 0, mulberry32(cfg.seed ^ 0x51ce));
   best.g.stats = best.e;
   return best.g;
+}
+
+// 仕上げ:3マス以下の短い線を、端どうしが隣り合う線とつないで1本にする(解けるときだけ)
+function mergeShorts(g) {
+  const { S, edgesMark } = g;
+  const canCross = (s) => s.kind === 'flat' || (s.kind === 'convex' && edgesMark.get(s.edge) === 'blue');
+  const nbs = (c) => { const C = S.cells[c]; const r = []; for (const d of S.tangentDirs(C.n)) { const s = S.step(C.p, C.n, d); if (canCross(s)) { const id = S.cellId(s.p, s.n); if (id >= 0) r.push([id, d]); } } return r; };
+  const headDirOf = (h, q) => { for (const [id, d] of nbs(h)) if (id === q) return neg(d); return -1; };
+  const cap = (g.cfg.maxLen || 12) + (g.cfg.minLen || 4);
+  for (let pass = 0; pass < 3; pass++) {
+    let any = false;
+    const owner = new Int32Array(S.cells.length).fill(-1);
+    g.arrows.forEach((a, i) => a.cells.forEach((c) => (owner[c] = i)));
+    for (const a of g.arrows.slice()) {
+      if (a.gone || a.key || a.cells.length > 3) continue;
+      let done = false;
+      for (const A of [a.cells, a.cells.slice().reverse()]) {          // A の最後を相手につなぐ
+        for (const [x] of nbs(A[A.length - 1])) {
+          const bi = owner[x];
+          if (bi < 0) continue;
+          const b = g.arrows[bi];
+          if (b === a || b.gone || b.cells.length + A.length > (b.key ? 60 : cap)) continue;
+          const opts = [];
+          if (b.cells[0] === x) opts.push(A.concat(b.cells));                                  // a → b(b の頭はそのまま)
+          if (!b.key && b.cells[b.cells.length - 1] === x) opts.push(A.concat(b.cells.slice().reverse()));
+          for (const cells of opts) {
+            const d = headDirOf(cells[cells.length - 1], cells[cells.length - 2]);
+            if (d < 0) continue;
+            const save = { cells: b.cells, dir: b.dir };
+            b.cells = cells; b.dir = d; a.gone = true;
+            const keep = g.arrows;
+            g.arrows = keep.filter((z) => !z.gone);
+            const ok = solvable(g);
+            g.arrows = keep;
+            if (ok) { cells.forEach((c) => (owner[c] = bi)); done = any = true; break; }
+            b.cells = save.cells; b.dir = save.dir; a.gone = false;
+          }
+          if (done) break;
+        }
+        if (done) break;
+      }
+    }
+    g.arrows = g.arrows.filter((z) => !z.gone);
+    g.arrows.forEach((z, i) => (z.id = i));
+    if (!any) break;
+  }
+}
+
+function countHoles(g) {
+  const used = new Uint8Array(g.S.cells.length);
+  g.arrows.forEach((a) => a.cells.forEach((c) => (used[c] = 1)));
+  let k = 0;
+  for (let i = 0; i < used.length; i++) if (!used[i] && !(g.S.turn && g.S.turn.has(i))) k++;
+  return k;
+}
+
+// 仕上げ:残った穴に、隣の線の尾か頭を伸ばす。伸ばすたびに全体を解いてみて、解けるときだけ残す。
+function solvable(g) {
+  // 番号ではなく並び順で扱う(つなぎ替えの途中は番号が並び順とずれるため)
+  const { S, arrows, edgesMark } = g;
+  const occ = new Int32Array(S.cells.length).fill(-1);
+  arrows.forEach((a, i) => a.cells.forEach((c) => (occ[c] = i)));
+  const left = new Set(arrows.keys());
+  while (left.size) {
+    const free = [...left].filter((i) => { const a = arrows[i]; return trace(S, a.cells[a.cells.length - 1], a.dir, edgesMark, occ, new Set(a.cells)).ok; });
+    if (!free.length) return false;
+    free.forEach((i) => { arrows[i].cells.forEach((c) => (occ[c] = -1)); left.delete(i); });
+  }
+  return true;
+}
+function plugHoles(g) {
+  const { S, arrows, edgesMark } = g;
+  const N = S.cells.length;
+  const canCross = (s) => s.kind === 'flat' || (s.kind === 'convex' && edgesMark.get(s.edge) === 'blue');
+  const nbs = (c) => { const C = S.cells[c]; const r = []; for (const d of S.tangentDirs(C.n)) { const s = S.step(C.p, C.n, d); if (canCross(s)) { const id = S.cellId(s.p, s.n); if (id >= 0) r.push([id, s.dir, d]); } } return r; };
+  const owner = new Int32Array(N).fill(-1);
+  arrows.forEach((a) => a.cells.forEach((c) => (owner[c] = a.id)));
+  const headDirOf = (h, q) => { for (const [id, , d] of nbs(h)) if (id === q) return neg(d); return -1; };
+  const isTurn = (c) => S.turn && S.turn.has(c);
+  // 穴 h を、隣の線の尾・頭を伸ばすか、穴の中に新しい線を置いて埋める。解けるときだけ残す
+  const tryFill = (h) => {
+    for (const [x] of nbs(h)) {
+      if (owner[x] < 0) continue;
+      const a = arrows[owner[x]];
+      const save = { cells: a.cells, dir: a.dir };
+      const tries = [];
+      if (a.cells[0] === x) tries.push({ cells: [h, ...a.cells], dir: a.dir });
+      if (a.cells[a.cells.length - 1] === x) { const d = headDirOf(h, x); if (d >= 0) tries.push({ cells: [...a.cells, h], dir: d }); }
+      for (const t of tries) {
+        a.cells = t.cells; a.dir = t.dir;
+        if (solvable(g)) { owner[h] = a.id; return true; }
+        a.cells = save.cells; a.dir = save.dir;
+      }
+    }
+    const path = [h]; const inP = new Set(path);
+    for (let k = 0; k < 12; k++) {
+      const cur = path[path.length - 1];
+      const nx = nbs(cur).find(([id]) => owner[id] < 0 && !inP.has(id) && !isTurn(id));
+      if (!nx) break;
+      path.push(nx[0]); inP.add(nx[0]);
+    }
+    for (let len = path.length; len >= 2; len--) {
+      for (const cs of [path.slice(0, len), path.slice(0, len).reverse()]) {
+        const d = headDirOf(cs[cs.length - 1], cs[cs.length - 2]);
+        if (d < 0) continue;
+        const na = { id: arrows.length, cells: cs, dir: d };
+        arrows.push(na);
+        if (solvable(g)) { cs.forEach((c) => (owner[c] = na.id)); return true; }
+        arrows.pop();
+      }
+    }
+    return false;
+  };
+  // 線に囲まれた穴:囲む線の曲がり角 m(u→m→w)を穴 h に付け替える(u→h→w)。
+  // 空いた m を tryFill で埋められたときだけ残す
+  const tryShift = (h) => {
+    for (const [u] of nbs(h)) {
+      if (owner[u] < 0) continue;
+      const a = arrows[owner[u]];
+      const i = a.cells.indexOf(u);
+      for (const j of [i - 2, i + 2]) {
+        if (j < 0 || j >= a.cells.length) continue;
+        const w = a.cells[j];
+        if (!nbs(h).some(([id]) => id === w)) continue;
+        const mi = (i + j) / 2, m = a.cells[mi];
+        const save = { cells: a.cells, dir: a.dir };
+        const cells = a.cells.slice(); cells[mi] = h;
+        let dir = a.dir;
+        // 頭の手前を付け替えたときは、頭の向き(最後に進む向き)も変わる
+        if (mi === cells.length - 2) { dir = headDirOf(cells[mi + 1], h); if (dir < 0) continue; }
+        a.cells = cells; a.dir = dir;
+        owner[h] = a.id; owner[m] = -1;
+        if (solvable(g) && tryFill(m)) return true;
+        a.cells = save.cells; a.dir = save.dir;
+        owner[h] = -1; owner[m] = a.id;
+      }
+    }
+    return false;
+  };
+  for (let pass = 0; pass < 4; pass++) {
+    let any = false;
+    for (let h = 0; h < N; h++) {
+      if (owner[h] >= 0 || isTurn(h)) continue;
+      if (tryFill(h) || tryShift(h)) any = true;
+    }
+    if (!any) break;
+  }
 }
 
 // 数字の氷:最初から外せる線のいくつかを凍らせる。「ほかの線を N 本外すまで動かない」。
@@ -594,18 +760,122 @@ function generateOnce(cfg, seed) {
   occ.fill(-1);
   arrows = keep.map((a, i) => { const b = { id: i, cells: a.cells, dir: a.dir }; if (a.key) b.key = true; b.cells.forEach((c) => (occ[c] = i)); return b; });
 
-  // ④ 隙間を尾で埋める:そのマスを出口に使う矢印がすべて「自分より後に外す」ときだけ伸ばせる
-  for (let changed = true, round = 0; changed && round < 60; round++) {
-    changed = false;
-    for (const i of shuffle([...arrows.keys()], rng)) {
-      const a = arrows[i];
-      if (a.cells.length >= cfg.maxLen + 2 * cfg.minLen) continue;
+  // ④ 空白を埋める。外す順番を決め、各線が「外れるときに通る道」を記録してから、
+  //    順番を崩さない形でだけ ①尾を伸ばす ②頭を道の方へ伸ばす ③空白に新しい線を差し込む を繰り返す。
+  //    ord[a] = 外す順番(小さいほど先)。users[c] = マス c を通って外れる線の一覧。
+  const ordv = [];
+  const laneOf = [];
+  const users = Array.from({ length: N }, () => []);
+  {
+    const left = new Set(arrows.map((a) => a.id));
+    let k = 0;
+    for (let guard = 0; left.size && guard < arrows.length + 5; guard++) {
+      const free = [];
+      for (const id of left) { const a = arrows[id]; const tr = trace(S, a.cells[a.cells.length - 1], a.dir, edgesMark, occ, new Set(a.cells)); if (tr.ok) free.push([id, tr]); }
+      if (!free.length) break;
+      for (const [id, tr] of free) { ordv[id] = k++; laneOf[id] = tr.steps.map((st) => st.id); }
+      for (const [id] of free) { arrows[id].cells.forEach((c) => (occ[c] = -1)); left.delete(id); }
+    }
+    arrows.forEach((a) => a.cells.forEach((c) => (occ[c] = a.id)));
+    arrows.forEach((a) => laneOf[a.id].forEach((c) => users[c].push(a.id)));
+  }
+  const minUser = (c, except) => { let m = Infinity; for (const u of users[c]) if (u !== except && ordv[u] < m) m = ordv[u]; return m; };
+  const isHole = (c) => c >= 0 && occ[c] === -1 && !ban[c];
+  const capOf = (a) => (a.key ? spMax : cfg.maxLen + cfg.minLen);
+  let maxOrd = arrows.length;
+  for (let round = 0; round < 40; round++) {
+    let changed = false;
+    // ① 尾を空白へ伸ばす(そのマスを通る線がすべて自分より後に外れるなら、ふさいでも順番は崩れない)
+    for (const a of shuffle(arrows.slice(), rng)) {
+      if (a.cells.length >= capOf(a)) continue;
       for (const d of shuffle(S.tangentDirs(S.cells[a.cells[0]].n).slice(), rng)) {
         const t = stepTo(a.cells[0], d);
-        if (!t || t.id < 0 || occ[t.id] >= 0 || ban[t.id] || laneMinOrd[t.id] <= oldOrd[i]) continue;
-        a.cells.unshift(t.id); occ[t.id] = i; changed = true; break;
+        if (!t || !isHole(t.id) || minUser(t.id, -1) <= ordv[a.id]) continue;
+        a.cells.unshift(t.id); occ[t.id] = a.id; changed = true; break;
       }
     }
+    // ② 頭を、自分の飛ぶ道の最初のマスへ伸ばす(道が1マス短くなるだけなので自分は困らない)
+    for (const a of shuffle(arrows.slice(), rng)) {
+      if (a.cells.length >= capOf(a)) continue;
+      const y = laneOf[a.id][0];
+      if (y === undefined || !isHole(y) || minUser(y, a.id) <= ordv[a.id]) continue;
+      const nd = headDir(y, a.cells[a.cells.length - 1]);
+      if (nd < 0) continue;
+      a.cells.push(y); a.dir = nd; occ[y] = a.id;
+      laneOf[a.id].shift();
+      users[y] = users[y].filter((u) => u !== a.id);
+      changed = true;
+    }
+    // ③ 空白に新しい線を差し込む。外す順番は「その線に体を横切られる線」より前、かつ道をふさぐ線より後
+    for (let c0 = 0; c0 < N; c0++) {
+      if (!isHole(c0)) continue;
+      const cells = [c0]; const inP = new Set(cells); let dir = -1;
+      while (cells.length < cfg.maxLen) {
+        const cur = cells[cells.length - 1];
+        const moves = [];
+        for (const od of S.tangentDirs(S.cells[cur].n)) {
+          if (dir >= 0 && od === neg(dir)) continue;
+          const t = stepTo(cur, od);
+          if (!t || !isHole(t.id) || inP.has(t.id)) continue;
+          let nb = 0; for (const d2 of S.tangentDirs(S.cells[t.id].n)) { const t2 = stepTo(t.id, d2); if (t2 && isHole(t2.id) && !inP.has(t2.id)) nb++; }
+          moves.push({ id: t.id, dir: t.dir, nb });
+        }
+        if (!moves.length) break;
+        shuffle(moves, rng); moves.sort((x, y) => x.nb - y.nb);
+        cells.push(moves[0].id); inP.add(moves[0].id); dir = moves[0].dir;
+      }
+      if (cells.length < 2) {
+        // 1マスだけの穴:隣の線の尾を1マス借りて、2マスの線として差し込む
+        for (const d0 of shuffle(S.tangentDirs(S.cells[c0].n).slice(), rng)) {
+          const t0 = stepTo(c0, d0);
+          if (!t0 || t0.id < 0 || occ[t0.id] < 0) continue;
+          const b = arrows[occ[t0.id]];
+          if (b.cells[0] !== t0.id || b.cells.length <= (b.key ? spMin : 3)) continue;
+          const x = t0.id;
+          occ[x] = -1;
+          let ins = null;
+          for (const cs of [[c0, x], [x, c0]]) {
+            const d = headDir(cs[1], cs[0]);
+            if (d < 0) continue;
+            let tMax = Math.min(minUser(c0, -1), minUser(x, -1));
+            const t = tMax === Infinity ? maxOrd + 1 + rng() * 0.5 : tMax - 0.001 - rng() * 0.0005;
+            if (t <= ordv[b.id] - 1e9) continue;
+            const tr = trace(S, cs[1], d, edgesMark, occ, new Set(cs), -1, (id) => ordv[id] < t);
+            if (tr.ok) { ins = { cs, d, t, lane: tr.steps.map((st) => st.id) }; break; }
+          }
+          if (!ins) { occ[x] = b.id; continue; }
+          b.cells.shift();
+          if (ins.t > maxOrd) maxOrd = Math.ceil(ins.t);
+          const na = { id: arrows.length, cells: ins.cs, dir: ins.d };
+          arrows.push(na); ordv[na.id] = ins.t; laneOf[na.id] = ins.lane;
+          na.cells.forEach((c) => (occ[c] = na.id));
+          ins.lane.forEach((c) => users[c].push(na.id));
+          changed = true;
+          break;
+        }
+        continue;
+      }
+      let best = null;
+      for (let cut = 0; cut <= cells.length - 2 && !best; cut++) {
+        for (const cs of [cells.slice(0, cells.length - cut), cells.slice(cut).reverse()]) {
+          if (cs.length < 2) continue;
+          const d = headDir(cs[cs.length - 1], cs[cs.length - 2]);
+          if (d < 0) continue;
+          let tMax = Infinity; for (const c of cs) tMax = Math.min(tMax, minUser(c, -1));
+          const t = tMax === Infinity ? ++maxOrd + rng() * 0.5 : tMax - 0.001 - rng() * 0.0005;
+          const tr = trace(S, cs[cs.length - 1], d, edgesMark, occ, new Set(cs), -1, (id) => ordv[id] < t);
+          if (!tr.ok) continue;
+          if (!best || cs.length > best.cs.length) best = { cs, d, t, lane: tr.steps.map((st) => st.id) };
+        }
+      }
+      if (!best) continue;
+      const a = { id: arrows.length, cells: best.cs, dir: best.d };
+      arrows.push(a); ordv[a.id] = best.t; laneOf[a.id] = best.lane;
+      a.cells.forEach((c) => (occ[c] = a.id));
+      best.lane.forEach((c) => users[c].push(a.id));
+      changed = true;
+    }
+    if (!changed) break;
   }
   return { S, arrows, edgesMark, cfg, dbg };
 }

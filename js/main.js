@@ -452,7 +452,7 @@ function showLevelHint(cfg) {
   else {
     const parts = [];
     if (cfg.blue && !save.seenBlue) { parts.push('青い角:矢印は角を回り込んで進む'); save.seenBlue = true; }
-    if (cfg.ice && !save.seenIce) { parts.push('数字の線:その本数だけほかを外すと動ける'); save.seenIce = true; }
+    if (cfg.ice && !save.seenIce) { parts.push('数字の線は凍っている。ほかを1本外すごとに数字が減り、0で動ける'); save.seenIce = true; }
     if (cfg.turn && !save.seenTurn) { parts.push('オレンジの丸:飛ぶ道がその向きに曲がる'); save.seenTurn = true; }
     text = parts.join('\n');
   }
