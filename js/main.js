@@ -16,6 +16,7 @@ if (navigator.storage && navigator.storage.persist) navigator.storage.persist().
 const COLORS = {
   bg: 0xbccbe6, face: 0xf7f9fd, outline: 0xc3cde0,
   arrow: 0x1f3a8a, wrong: 0xe11d48, blue: 0x0ea5e9, gold: 0xf59e0b,
+  ice: 0x9db4d8, turn: 0xf08c00,
 };
 const LIFT = 0.025;     // 矢印を面から浮かせる量
 const WIDTH = 0.22;     // 線の太さ(1マス=1)
@@ -49,7 +50,7 @@ let G = null;            // 生成した盤面
 let occ = null;          // マス → 矢印番号
 let arrowObjs = [];      // 矢印ごとの描画と経路
 let surfaceMesh = null;
-let hearts = 5, remaining = 0, busyEnd = false;
+let hearts = 5, remaining = 0, busyEnd = false, removedCount = 0;
 let fitRadius = 5;
 const anims = new Set();
 
@@ -198,6 +199,59 @@ function makeArrowObj(S, a) {
   return { a, mesh, geo, mat, len, gone: false, moving: false };
 }
 
+// 曲がり角マス:オレンジの丸に白い矢印(飛ぶ道がこの向きに曲がる)
+function buildTurnMarks(S) {
+  const group = new THREE.Group();
+  if (!S.turn) return group;
+  const disc = new THREE.MeshBasicMaterial({ color: COLORS.turn });
+  const white = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+  for (const [c, d] of S.turn) {
+    const C = S.cells[c];
+    const n = v3(DIRS[C.n]), dv = v3(DIRS[d]);
+    const center = cellCenter(C).addScaledVector(n, LIFT * 0.6);
+    const m = new THREE.Mesh(new THREE.CircleGeometry(0.42, 28), disc);
+    m.position.copy(center);
+    m.lookAt(center.clone().add(n));
+    group.add(m);
+    const side = new THREE.Vector3().crossVectors(dv, n).normalize();
+    const p0 = center.clone().addScaledVector(n, LIFT * 0.5);
+    const tip = p0.clone().addScaledVector(dv, 0.28);
+    const bl = p0.clone().addScaledVector(dv, -0.2).addScaledVector(side, 0.22);
+    const br = p0.clone().addScaledVector(dv, -0.2).addScaledVector(side, -0.22);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute([tip.x, tip.y, tip.z, bl.x, bl.y, bl.z, br.x, br.y, br.z], 3));
+    group.add(new THREE.Mesh(g, white));
+  }
+  return group;
+}
+
+// 数字の氷の札(矢印の頭の上に数字)
+function iceBadge(num) {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 128;
+  const x = cv.getContext('2d');
+  x.fillStyle = '#e0f2fe'; x.strokeStyle = '#38bdf8'; x.lineWidth = 10;
+  x.beginPath(); x.roundRect(10, 10, 108, 108, 26); x.fill(); x.stroke();
+  x.fillStyle = '#1f3a8a'; x.font = 'bold 64px -apple-system, "Hiragino Sans", sans-serif';
+  x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(String(num), 64, 70);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex }));
+  sp.scale.set(0.95, 0.95, 1);
+  return sp;
+}
+function setIce(o) {
+  const left = o.a.ice !== undefined ? o.a.ice - removedCount : 0;
+  if (o.badge) { world.remove(o.badge); o.badge.material.map.dispose(); o.badge = null; }
+  o.frozen = left > 0;
+  if (!o.gone) o.mat.color.setHex(o.frozen ? COLORS.ice : COLORS.arrow);
+  if (!o.frozen) return;
+  const C = G.S.cells[o.a.cells[o.a.cells.length - 1]];
+  o.badge = iceBadge(left);
+  o.badge.position.copy(cellCenter(C).addScaledVector(v3(DIRS[C.n]), 0.55));
+  world.add(o.badge);
+}
+
 // ---------- レベルの読み込み ----------
 function clearWorld() {
   world.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
@@ -217,8 +271,10 @@ function loadLevel(level) {
 
   const sm = buildSurfaceMesh(S);
   surfaceMesh = sm.mesh;
-  world.add(sm.mesh, sm.edges, buildEdgeMarks(S, G.edgesMark));
+  world.add(sm.mesh, sm.edges, buildEdgeMarks(S, G.edgesMark), buildTurnMarks(S));
+  removedCount = 0;
   arrowObjs = G.arrows.map((a) => makeArrowObj(S, a));
+  arrowObjs.forEach(setIce);
   world.position.set(-S.size[0] / 2, -S.size[1] / 2, -S.size[2] / 2);
 
   hearts = cfg.lives; remaining = G.arrows.length; busyEnd = false;
@@ -277,6 +333,12 @@ function pickArrow(clientX, clientY) {
 
 function onTapArrow(o) {
   if (!o || o.gone || o.moving || busyEnd) return;
+  if (o.frozen) {
+    // 凍っている:数字の本数だけほかを外すまで動かない。札を揺らして知らせる
+    sfx.bonk();
+    if (o.badge) { const b = o.badge; let k = 0; const base = b.scale.x; const iv = setInterval(() => { k++; b.scale.setScalar(base * (k % 2 ? 1.25 : 1)); if (k >= 4) { clearInterval(iv); b.scale.setScalar(base); } }, 70); }
+    return;
+  }
   const S = G.S, a = o.a;
   const head = a.cells[a.cells.length - 1];
   const tr = trace(S, head, a.dir, G.edgesMark, occ, new Set(a.cells));
@@ -288,7 +350,8 @@ function onTapArrow(o) {
     appendFlight(S, path, tr);
     a.cells.forEach((c) => (occ[c] = -1));
     o.gone = true; o.moving = true;
-    remaining--;
+    remaining--; removedCount++;
+    arrowObjs.forEach((x) => { if (!x.gone && x.frozen) setIce(x); });
     sfx.fly();
     updateHud();
     animate(o, path, (t) => 22 * t + 30 * t * t, 1.4, () => { world.remove(o.mesh); });
@@ -308,7 +371,7 @@ function onTapArrow(o) {
       return k < 0.5 ? stopAt * easeOut(k * 2) : stopAt * (1 - easeIn((k - 0.5) * 2));
     }, dur, () => {
       o.moving = false;
-      setTimeout(() => { if (!o.gone) o.mat.color.setHex(COLORS.arrow); }, 600);
+      setTimeout(() => { if (!o.gone) o.mat.color.setHex(o.frozen ? COLORS.ice : COLORS.arrow); }, 600);
     });
     if (hearts <= 0) { busyEnd = true; setTimeout(onFail, 700); }
   }
@@ -389,12 +452,16 @@ function showLevelHint(cfg) {
   else {
     const parts = [];
     if (cfg.blue && !save.seenBlue) { parts.push('青い角:矢印は角を回り込んで進む'); save.seenBlue = true; }
+    if (cfg.ice && !save.seenIce) { parts.push('数字の線:その本数だけほかを外すと動ける'); save.seenIce = true; }
+    if (cfg.turn && !save.seenTurn) { parts.push('オレンジの丸:飛ぶ道がその向きに曲がる'); save.seenTurn = true; }
     text = parts.join('\n');
   }
   persist();
   el.textContent = text;
   el.classList.toggle('show', !!text);
   $('legend-blue').hidden = !cfg.blue;
+  $('legend-turn').hidden = !cfg.turn;
+  $('legend-ice').hidden = !G.arrows.some((a) => a.ice !== undefined);
 }
 
 $('btn-next').addEventListener('click', () => loadLevel(save.level >= MAX_LEVEL ? 1 : save.level + 1));
