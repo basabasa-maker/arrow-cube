@@ -243,7 +243,7 @@ function fitDistance() {
   const vfov = THREE.MathUtils.degToRad(camera.fov);
   const hfov = 2 * Math.atan(Math.tan(vfov / 2) * camera.aspect);
   const f = Math.min(vfov, hfov);
-  return (fitRadius / Math.sin(f / 2)) * 0.95;
+  return (fitRadius / Math.sin(f / 2)) * 1.0;
 }
 
 // ---------- タップ ----------
@@ -387,14 +387,12 @@ function showLevelHint(cfg) {
   else {
     const parts = [];
     if (cfg.blue && !save.seenBlue) { parts.push('青い角:矢印は角を回り込んで進む'); save.seenBlue = true; }
-    if (cfg.gold && !save.seenGold) { parts.push('金の角:矢印はそこで空へ飛び立つ'); save.seenGold = true; }
     text = parts.join('\n');
   }
   persist();
   el.textContent = text;
   el.classList.toggle('show', !!text);
   $('legend-blue').hidden = !cfg.blue;
-  $('legend-gold').hidden = !cfg.gold;
 }
 
 $('btn-next').addEventListener('click', () => loadLevel(save.level >= MAX_LEVEL ? 1 : save.level + 1));

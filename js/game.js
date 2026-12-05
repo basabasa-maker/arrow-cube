@@ -107,12 +107,12 @@ export function trace(S, head, dir, edgesMark, occ, selfSet, ignoreId = -1) {
   for (let k = 0; k < limit; k++) {
     const s = S.step(p, n, d);
     const mark = s.edge ? edgesMark.get(s.edge) : undefined;
+    // 面をまたげるのは青い角だけ。印のない出っ張った角では、その面の平面上へ飛び出す。
     if (s.kind === 'convex' && mark !== 'blue') {
       return finishFlight(S, steps, p, n, d, 'flat');
     }
-    if (s.kind === 'concave' && mark === 'gold') {
-      return finishFlight(S, steps, p, n, d, 'lift');
-    }
+    // へこんだ角(壁)には登らない。この向きの矢印は外へ出られない。
+    if (s.kind === 'concave') return { ok: false, steps, reason: 'wall' };
     const id = S.cellId(s.p, s.n);
     if (selfSet && selfSet.has(id)) return { ok: false, steps, reason: 'self' };
     if (occ[id] >= 0 && occ[id] !== ignoreId) return { ok: false, steps, blockedBy: occ[id], blockedAt: id };
@@ -154,12 +154,12 @@ export const MAX_LEVEL = 30;
 const TIERS = [
   // shapes: 'cube:n' | 'box:w,h,d' | パターン名。u = 箱1個の大きさ(マス数)
   // 後の段ほどマスが細かい → 画面上の線は細く、矢印は多くなる。ハートは段が上がると増える。
-  { name: '立方体',     shapes: ['cube:5', 'cube:5', 'cube:5', 'cube:5', 'cube:5'], maxLen: 5,  tangle: 0.1,  blue: 0, gold: 0, lives: 2 },
-  { name: '立方体',     shapes: ['cube:6', 'box:7,6,6', 'cube:6', 'box:6,7,6', 'cube:7'], maxLen: 7, tangle: 0.25, blue: 0, gold: 0, lives: 2 },
-  { name: '直方体',     shapes: ['box:9,7,7', 'box:10,6,7', 'box:8,8,8', 'box:11,6,6', 'box:9,8,8'], maxLen: 9, tangle: 0.4, blue: 0, gold: 0, lives: 3 },
-  { name: '組み立て形', shapes: ['L', 'T', 'L', 'T', 'U'], u: 5, maxLen: 10, tangle: 0.5, blue: 2, gold: 0, lives: 3 },
-  { name: '組み立て形', shapes: ['stairs', 'L3', 'plus', 'U', 'tower'], u: 6, maxLen: 12, tangle: 0.65, blue: 4, gold: 0, lives: 4 },
-  { name: '組み立て形', shapes: ['bridge', 'corner', 'zig', 'stairs', 'plus'], u: 6, maxLen: 14, tangle: 0.8, blue: 5, gold: 3, lives: 5 },
+  { name: '立方体',     shapes: ['cube:5', 'cube:5', 'cube:5', 'cube:5', 'cube:5'], maxLen: 5,  tangle: 0.1,  blue: 0, gold: 0, lives: 2, keys: 1 },
+  { name: '立方体',     shapes: ['cube:7', 'box:8,7,7', 'cube:7', 'box:7,8,7', 'cube:8'], maxLen: 6, tangle: 0.25, blue: 0, gold: 0, lives: 2, keys: 2 },
+  { name: '直方体',     shapes: ['box:11,9,9', 'box:12,8,9', 'box:10,10,10', 'box:13,8,8', 'box:11,10,10'], maxLen: 7, tangle: 0.4, blue: 0, gold: 0, lives: 3, keys: 3 },
+  { name: '組み立て形', shapes: ['L', 'T', 'L', 'T', 'U'], u: 6, maxLen: 7, tangle: 0.5, blue: 2, gold: 0, lives: 3, keys: 4 },
+  { name: '組み立て形', shapes: ['stairs', 'L3', 'plus', 'U', 'tower'], u: 7, maxLen: 8, tangle: 0.65, blue: 4, gold: 0, lives: 4, keys: 5 },
+  { name: '組み立て形', shapes: ['bridge', 'corner', 'zig', 'stairs', 'plus'], u: 8, maxLen: 8, tangle: 0.8, blue: 5, gold: 0, lives: 5, keys: 6 },
 ];
 
 export function levelConfig(level) {
@@ -173,7 +173,7 @@ export function levelConfig(level) {
   else boxes = PATTERNS[shape].map(([i, j, k]) => [i * t.u, j * t.u, k * t.u, t.u, t.u, t.u]);
   return {
     level: L, tier: tierIndex + 1, boxes, blue: t.blue, gold: t.gold, lives: t.lives,
-    maxLen: t.maxLen, minLen: 2, tangle: t.tangle, seed: L * 104729 + 7, shapeName: t.name,
+    maxLen: t.maxLen, minLen: 2, tangle: t.tangle, keys: t.keys, seed: L * 104729 + 7, shapeName: t.name,
   };
 }
 
@@ -195,7 +195,22 @@ export function evaluate(g) {
     depth++;
     free.forEach((i) => { arrows[i].cells.forEach((c) => (occ[c] = -1)); left.delete(i); });
   }
-  return { depth, freeRatio: firstFree / arrows.length };
+  const fill = arrows.reduce((t, a) => t + a.cells.length, 0) / S.cells.length;
+  return { depth, freeRatio: firstFree / arrows.length, fill, ...unlocks(g) };
+}
+
+// 鍵の効き目:各矢印について「最初にぶつかる相手」を数え、多くの矢印をふさいでいる線を調べる
+function unlocks(g) {
+  const { S, arrows, edgesMark } = g;
+  const occ = new Int32Array(S.cells.length).fill(-1);
+  arrows.forEach((a) => a.cells.forEach((c) => (occ[c] = a.id)));
+  const cnt = new Map();
+  for (const a of arrows) {
+    const tr = trace(S, a.cells[a.cells.length - 1], a.dir, edgesMark, occ, new Set(a.cells));
+    if (!tr.ok && tr.blockedBy !== undefined) cnt.set(tr.blockedBy, (cnt.get(tr.blockedBy) || 0) + 1);
+  }
+  const top = [...cnt.values()].sort((x, y) => y - x).slice(0, 3);
+  return { topUnlocks: top };
 }
 
 // 候補をいくつも作り、いちばん難しい盤面を採用する(後の段ほど候補を多く)
@@ -206,7 +221,7 @@ export function generate(cfg) {
     const g = generateOnce(cfg, cfg.seed + i * 7777);
     const e = evaluate(g);
     if (e.depth < 0) continue;
-    const score = e.depth + 12 * (1 - e.freeRatio) + g.arrows.length * 0.03;
+    const score = e.depth + 12 * (1 - e.freeRatio) + 15 * e.fill + g.arrows.length * 0.02;
     if (!best || score > best.score) best = { g, score, e };
   }
   best.g.stats = best.e;
@@ -228,26 +243,31 @@ function generateOnce(cfg, seed) {
   const occ = new Int32Array(S.cells.length).fill(-1);
   const arrows = [];
 
-  const tryGrow = (start) => {
+  // lane[c]     = そのマスを通って外へ出る矢印の数(ここに置くとその矢印をふさげる)
+  // maxOwner[c] = そのマスを出口の道に使う矢印のうち、いちばん後に置いたものの番号
+  const lane = new Int32Array(S.cells.length);
+  const maxOwner = new Int32Array(S.cells.length).fill(-1);
+  // 面をまたげるのは青い角だけ
+  const canCross = (s) => s.kind === 'flat' || (s.kind === 'convex' && edgesMark.get(s.edge) === 'blue');
+
+  // start から矢印を伸ばしてみる。opt.len: 最長、opt.tries: 試す回数、opt.straight: まっすぐ進む確率、opt.wBlocks: ふさぐ数の重み
+  const tryGrow = (start, opt) => {
     const startDirs = shuffle(S.tangentDirs(S.cells[start].n).slice(), rng);
     let best = null;
-    // 後半ほど候補を多く試し、いちばん「ふさぐ」形を選ぶ
-    const tries = 2 + Math.round(cfg.tangle * 6);
-    for (let attempt = 0; attempt < tries; attempt++) {
+    for (let attempt = 0; attempt < opt.tries; attempt++) {
       const sd = startDirs[attempt % startDirs.length];
-      const target = cfg.minLen + Math.floor(rng() * (cfg.maxLen - cfg.minLen + 1));
+      const target = cfg.minLen + Math.floor(rng() * (opt.len - cfg.minLen + 1));
       const cells = [start], dirs = [sd];
       const inPath = new Set([start]);
       let cur = { p: S.cells[start].p, n: S.cells[start].n, dir: sd };
       while (cells.length < target) {
         const c = S.cells[cells[cells.length - 1]];
-        // まっすぐを優先、たまに曲がる
         const opts = shuffle(S.tangentDirs(c.n).filter((x) => x !== neg(cur.dir)), rng);
-        // 後半ほど曲がりくねる
-        if (rng() < 0.65 - 0.4 * cfg.tangle) { opts.splice(opts.indexOf(cur.dir), 1); opts.unshift(cur.dir); }
+        if (rng() < opt.straight) { opts.splice(opts.indexOf(cur.dir), 1); opts.unshift(cur.dir); }
         let moved = false;
         for (const od of opts) {
           const s = S.step(cur.p, cur.n, od);
+          if (!canCross(s)) continue;
           const id = S.cellId(s.p, s.n);
           if (id < 0 || occ[id] >= 0 || inPath.has(id)) continue;
           cells.push(id); dirs.push(s.dir); inPath.add(id);
@@ -256,18 +276,17 @@ function generateOnce(cfg, seed) {
         }
         if (!moved) break;
       }
-      // 長い方から、外へ出られる長さを探す。後半は「出口までの道が長い」矢印を優先
+      // 長い方から、外へ出られる長さを探す
       for (let len = cells.length; len >= cfg.minLen; len--) {
         const body = cells.slice(0, len);
         const tr = trace(S, body[len - 1], dirs[len - 1], edgesMark, occ, new Set(body));
         if (tr.ok) {
-          // blocks = この矢印がふさぐ「先に置いた矢印の通り道」の数。多いほど外す順番が深くなる
           let blocks = 0;
           for (const c of body) blocks += lane[c];
           let turns = 0;
           for (let i = 2; i < len; i++) if (dirs[i] !== dirs[i - 1] && S.cells[body[i]].n === S.cells[body[i - 1]].n) turns++;
-          const score = len + cfg.tangle * (6 * blocks + 1.5 * tr.steps.length + 1.5 * turns) + rng();
-          if (!best || score > best.score) best = { cells: body, dir: dirs[len - 1], score };
+          const score = len + opt.wBlocks * blocks + cfg.tangle * (1.5 * tr.steps.length + 1.5 * turns) + rng();
+          if (!best || score > best.score) best = { cells: body, dir: dirs[len - 1], score, blocks };
           break;
         }
       }
@@ -275,33 +294,100 @@ function generateOnce(cfg, seed) {
     return best;
   };
 
-  // lane[c] = そのマスを通って外へ出る矢印の数。ここに置くと、その矢印をふさげる。
-  const lane = new Int32Array(S.cells.length);
-  const pickStart = () => {
-    const empties = [];
-    for (let i = 0; i < occ.length; i++) if (occ[i] < 0 && !dead[i]) empties.push(i);
-    if (!empties.length) return -1;
-    if (rng() < cfg.tangle) {
-      let best = -1, bv = -1;
-      for (let t = 0; t < 24; t++) {
-        const c = empties[Math.floor(rng() * empties.length)];
-        if (lane[c] > bv) { bv = lane[c]; best = c; }
-      }
-      return best;
-    }
-    return empties[Math.floor(rng() * empties.length)];
-  };
-  const dead = new Uint8Array(S.cells.length);
-  for (let guard = 0; guard < S.cells.length * 3; guard++) {
-    const start = pickStart();
-    if (start < 0) break;
-    const a = tryGrow(start);
-    if (!a) { dead[start] = 1; continue; }
+  const place = (a) => {
     a.id = arrows.length;
     a.cells.forEach((c) => (occ[c] = a.id));
     const tr = trace(S, a.cells[a.cells.length - 1], a.dir, edgesMark, occ, null, a.id);
-    tr.steps.forEach((st) => lane[st.id]++);
+    tr.steps.forEach((st) => { lane[st.id]++; maxOwner[st.id] = a.id; });
     arrows.push(a);
+    filled += a.cells.length;
+  };
+
+  const dead = new Uint8Array(S.cells.length);
+  const empties = () => { const e = []; for (let i = 0; i < occ.length; i++) if (occ[i] < 0 && !dead[i]) e.push(i); return e; };
+  const pickStart = () => {
+    const e = empties();
+    if (!e.length) return -1;
+    if (rng() < cfg.tangle) {
+      let best = -1, bv = -1;
+      for (let t = 0; t < 24; t++) { const c = e[Math.floor(rng() * e.length)]; if (lane[c] > bv) { bv = lane[c]; best = c; } }
+      return best;
+    }
+    return e[Math.floor(rng() * e.length)];
+  };
+
+  // 鍵の線:長くまっすぐな線 R と、その片側に R へ向かって並ぶ短い矢印の列(扇)を一緒に作る。
+  // 扇の矢印は、まず R にぶつかる。R を外すと扇がまとめて開く。
+  // 置く順:扇 → R(R の方が先に外れるので、解ける順番は保たれる)。
+  const stepFlat = (p, n, d) => { const s = S.step(p, n, d); return s.kind === 'flat' ? S.cellId(s.p, s.n) : -1; };
+  const placeKey = () => {
+    const e = empties();
+    let best = null;
+    const want = Math.max(4, Math.round(cfg.maxLen * 2));
+    for (let t = 0; t < Math.min(220, e.length); t++) {
+      const c0 = e[Math.floor(rng() * e.length)];
+      const C = S.cells[c0];
+      const d = S.tangentDirs(C.n)[Math.floor(rng() * 4)];
+      // R:まっすぐ空いたマスの列
+      const R = [c0];
+      while (R.length < want) { const q = S.cells[R[R.length - 1]]; const nx = stepFlat(q.p, q.n, d); if (nx < 0 || occ[nx] >= 0) break; R.push(nx); }
+      if (R.length < 4) continue;
+      const rSet = new Set(R);
+      if (!trace(S, R[R.length - 1], d, edgesMark, occ, rSet).ok) continue;
+      for (const sd of S.tangentDirs(C.n).filter((x) => (x >> 1) !== (d >> 1))) {
+        // 扇:R の各マスの横(sd 側)に、R の方を向いた長さ2〜3の矢印
+        const fan = [], used = new Set(R);
+        for (const r of R) {
+          const rc = S.cells[r];
+          const h = stepFlat(rc.p, rc.n, sd); if (h < 0 || occ[h] >= 0 || used.has(h)) continue;
+          const t1 = stepFlat(S.cells[h].p, S.cells[h].n, sd); if (t1 < 0 || occ[t1] >= 0 || used.has(t1)) continue;
+          const t2 = stepFlat(S.cells[t1].p, S.cells[t1].n, sd);
+          const body = (t2 >= 0 && occ[t2] < 0 && !used.has(t2) && rng() < 0.5) ? [t2, t1, h] : [t1, h];
+          const tr = trace(S, h, neg(sd), edgesMark, occ, new Set(body));
+          if (!tr.ok || tr.steps.some((st) => used.has(st.id) && !rSet.has(st.id))) continue;
+          body.forEach((x) => used.add(x));
+          fan.push({ cells: body, dir: neg(sd) });
+        }
+        if (fan.length >= 3 && (!best || fan.length > best.fan.length)) best = { R, d, fan };
+      }
+    }
+    if (!best) return;
+    best.fan.forEach((f) => place(f));
+    // 扇を置いた後でも R の出口が空いているか確認してから置く
+    if (trace(S, best.R[best.R.length - 1], best.d, edgesMark, occ, new Set(best.R)).ok) place({ cells: best.R, dir: best.d, key: true });
+  };
+
+  let filled = 0;
+  const keyAt = [];
+  for (let i = 1; i <= (cfg.keys || 0); i++) keyAt.push(0.3 + (0.45 * i) / (cfg.keys + 1));
+  const normal = { len: cfg.maxLen, tries: 2 + Math.round(cfg.tangle * 6), straight: 0.65 - 0.4 * cfg.tangle, wBlocks: 6 * cfg.tangle };
+  for (let guard = 0; guard < S.cells.length * 3; guard++) {
+    if (keyAt.length && filled / S.cells.length >= keyAt[0]) { keyAt.shift(); placeKey(); continue; }
+    const start = pickStart();
+    if (start < 0) break;
+    const a = tryGrow(start, normal);
+    if (!a) { dead[start] = 1; continue; }
+    place(a);
+  }
+
+  // 隙間を埋める:矢印の尾を空いたマスへ伸ばす。
+  // 伸ばせるのは、そのマスを出口に使う矢印がすべて「先に置いた矢印」のときだけ
+  // (= 自分より後に外す矢印しかふさがない)ので、解ける順番は崩れない。
+  const capLen = cfg.maxLen * 3;
+  for (let changed = true, round = 0; changed && round < 50; round++) {
+    changed = false;
+    for (const a of shuffle(arrows.slice(), rng)) {
+      if (a.cells.length >= capLen) continue;
+      const tail = S.cells[a.cells[0]];
+      for (const d of shuffle(S.tangentDirs(tail.n).slice(), rng)) {
+        const s = S.step(tail.p, tail.n, d);
+        if (!canCross(s)) continue;
+        const id = S.cellId(s.p, s.n);
+        if (id < 0 || occ[id] >= 0 || maxOwner[id] >= a.id) continue;
+        a.cells.unshift(id); occ[id] = a.id; filled++; changed = true;
+        break;
+      }
+    }
   }
   return { S, arrows, edgesMark, cfg };
 }
