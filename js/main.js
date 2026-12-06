@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { TrackballControls } from '../vendor/TrackballControls.js';
-import { DIRS, generate, levelConfig, trace, MAX_LEVEL } from './game.js';
+import { DIRS, generate, decodeBoard, levelConfig, trace, MAX_LEVEL } from './game.js';
 import { APP_VERSION, BUILD_DATE, CHANGELOG } from './version.js';
 import { sfx, unlockAudio, setSound } from './audio.js';
 
@@ -9,6 +9,10 @@ const STORE_KEY = 'arrowcube.save.v1';
 const save = Object.assign({ level: 1, maxLevel: 1, sound: true, seenGold: false, seenBlue: false },
   JSON.parse(localStorage.getItem(STORE_KEY) || '{}'));
 const persist = () => localStorage.setItem(STORE_KEY, JSON.stringify(save));
+// 1.5.0 でレベル60まで増えた。以前はレベル30までで止まっていたので、30まで来ていた人は31から遊べるようにする
+if (!save.v15) { if (save.maxLevel >= 30) save.maxLevel = 31; save.v15 = true; persist(); }
+// 事前に作っておいた盤面(levels/boards.json)。読めないときだけその場で作る
+let BOARDS = null;
 setSound(save.sound);
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
@@ -264,7 +268,7 @@ function loadLevel(level) {
   clearWorld();
   save.level = level; persist();
   const cfg = levelConfig(level);
-  G = generate(cfg);
+  G = (BOARDS && BOARDS[level] && decodeBoard(cfg, BOARDS[level])) || generate(cfg);
   const S = G.S;
   occ = new Int32Array(S.cells.length).fill(-1);
   G.arrows.forEach((a) => a.cells.forEach((c) => (occ[c] = a.id)));
@@ -492,7 +496,7 @@ $('btn-reset-data').addEventListener('click', () => {
 // 「更新を確認」:公開中の版と比べ、新しければ古い保存分を捨てて最新版を読み込み直す
 const UPDATE_FILES = [
   './', './index.html', './manifest.webmanifest', './css/style.css',
-  './js/main.js', './js/game.js', './js/audio.js', './js/version.js', './sw.js',
+  './js/main.js', './js/game.js', './js/audio.js', './js/version.js', './sw.js', './levels/boards.json',
 ];
 async function applyUpdate(ver) {
   // 1. 端末に入っているオフライン用の仕組みと保存分をすべて外す
@@ -554,7 +558,8 @@ renderer.setAnimationLoop((now) => {
 });
 
 resize();
-loadLevel(save.level);
+fetch('./levels/boards.json', { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+  .then((b) => { BOARDS = b; loadLevel(save.level); });
 
 // ---------- オフライン対応 ----------
 // 手元の確認用サーバー(localhost)では古い版が残らないよう登録しない

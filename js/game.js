@@ -149,15 +149,32 @@ const PATTERNS = {
   bridge: [[0,0,0],[0,1,0],[1,1,0],[2,1,0],[2,0,0],[1,1,1]],
   corner: [[0,0,0],[1,0,0],[0,1,0],[0,0,1],[1,1,0],[1,0,1],[0,1,1]],
   zig:    [[0,0,0],[1,0,0],[1,1,0],[2,1,0],[2,1,1],[2,2,1]],
+  // ここから31以降:面の多い形(へこみ・穴・張り出し・柱)
+  arch:   [[0,0,0],[0,1,0],[0,2,0],[1,2,0],[2,2,0],[2,1,0],[2,0,0]],
+  H:      [[0,0,0],[0,1,0],[0,2,0],[1,1,0],[2,0,0],[2,1,0],[2,2,0]],
+  spiral: [[0,0,0],[1,0,0],[2,0,0],[2,0,1],[2,0,2],[2,1,2],[2,2,2]],
+  ring:   [[0,0,0],[1,0,0],[2,0,0],[0,1,0],[2,1,0],[0,2,0],[1,2,0],[2,2,0]],
+  cross3: [[1,1,1],[0,1,1],[2,1,1],[1,0,1],[1,2,1],[1,1,0],[1,1,2]],
+  steps3: [[0,0,0],[1,0,0],[2,0,0],[0,1,0],[1,1,0],[0,2,0],[0,0,1],[1,0,1],[0,1,1],[0,0,2]],
+  pyramid:[[0,0,0],[1,0,0],[2,0,0],[0,0,1],[1,0,1],[2,0,1],[0,0,2],[1,0,2],[2,0,2],[1,1,1],[1,2,1]],
+  gate:   [[0,0,0],[0,1,0],[0,2,0],[1,2,0],[2,2,0],[2,1,0],[2,0,0],[1,2,1],[1,2,2]],
+  star:   [[1,1,1],[0,1,1],[2,1,1],[1,0,1],[1,2,1],[1,1,0],[1,1,2],[0,0,1],[2,2,1],[0,2,1],[2,0,1]],
+  knot:   [[0,0,0],[1,0,0],[1,1,0],[1,1,1],[2,1,1],[2,2,1],[2,2,2],[0,0,1],[0,0,2],[1,0,2]],
+  table:  [[0,0,0],[2,0,0],[0,0,2],[2,0,2],[0,1,0],[1,1,0],[2,1,0],[0,1,1],[1,1,1],[2,1,1],[0,1,2],[1,1,2],[2,1,2]],
+  ringv:  [[0,0,0],[1,0,0],[2,0,0],[0,1,0],[2,1,0],[0,2,0],[1,2,0],[2,2,0],[1,0,1],[1,0,2],[1,1,2],[1,2,2]],
+  // 立方体の枠(辺だけの立方体)
+  frame:  (() => { const r = []; for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) for (let k = 0; k < 3; k++) if ([i, j, k].filter((v) => v === 1).length <= 1) r.push([i, j, k]); return r; })(),
 };
 // 難易度は3レベルごとに1段上がる。10・20・30はそれまでの要素を全部入れた集大成の面。
 //  1〜3 段1 / 4〜6 段2 / 7〜9 段3 / 10 集大成(難関)
 // 11〜13 段4 / 14〜16 段5 / 17〜19 段6 / 20 集大成(超難関)
 // 21〜23 段7 / 24〜26 段8 / 27〜29 段9 / 30 集大成(超絶難関)
+// 31〜39 段10〜12 / 40 集大成(鬼難関) / 41〜49 段13〜15 / 50 集大成(極難関) / 51〜59 段16〜18 / 60 集大成(神難関)
+// 31以降は面の多い形(アーチ・穴あき・十字・枠など)。へこんだ角と穴で、面ごとに出口が変わる。
 // minLen〜maxLen:ふつうの線の長さ。spine:[本数, 最短, 最長] 背骨の線(面をまたぐ長い線。外すと周りが一気に開く)。
 // ice:数字の氷の数(数字の本数だけほかを外すと動ける)。turn:曲がり角マスの数(飛ぶ道がそこで曲がる)。
 // straight:線がまっすぐ伸びやすい度合い。blue:出っ張った角のうち青い角(面をまたいで回り込める)にする割合。
-export const MAX_LEVEL = 30;
+export const MAX_LEVEL = 60;
 const TIERS = [
   { name: '立方体',     shapes: ['cube:5', 'cube:5', 'cube:6'],      minLen: 4, maxLen: 9,  spine: [1, 12, 18], straight: 0.55, blue: 0.3,  ice: 0, turn: 0, lives: 2 },
   { name: '立方体',     shapes: ['cube:6', 'box:7,6,6', 'cube:7'],  minLen: 5, maxLen: 11, spine: [2, 14, 22], straight: 0.5,  blue: 0.35, ice: 1, turn: 0, lives: 2 },
@@ -168,12 +185,24 @@ const TIERS = [
   { name: '組み立て形', shapes: ['stairs', 'plus', 'U'], u: 7,       minLen: 7, maxLen: 16, spine: [4, 26, 42], straight: 0.4,  blue: 0.4,  ice: 4, turn: 5, lives: 4 },
   { name: '組み立て形', shapes: ['bridge', 'corner', 'tower'], u: 7, minLen: 7, maxLen: 17, spine: [5, 28, 46], straight: 0.35, blue: 0.45, ice: 5, turn: 6, lives: 5 },
   { name: '組み立て形', shapes: ['zig', 'stairs', 'bridge'], u: 8,   minLen: 8, maxLen: 18, spine: [5, 32, 50], straight: 0.35, blue: 0.45, ice: 5, turn: 6, lives: 5 },
+  { name: '多面体',     shapes: ['arch', 'H', 'spiral'], u: 7,       minLen: 8, maxLen: 18, spine: [5, 32, 50], straight: 0.35, blue: 0.45, ice: 5, turn: 6,  lives: 5 },
+  { name: '多面体',     shapes: ['cross3', 'ring', 'steps3'], us: [7, 7, 6], minLen: 8, maxLen: 19, spine: [6, 34, 50], straight: 0.35, blue: 0.5,  ice: 6, turn: 7,  lives: 5 },
+  { name: '多面体',     shapes: ['pyramid', 'gate', 'star'], u: 6,   minLen: 8, maxLen: 20, spine: [6, 36, 52], straight: 0.3,  blue: 0.5,  ice: 6, turn: 8,  lives: 5 },
+  { name: '多面体',     shapes: ['table', 'ringv', 'steps3'], us: [6, 6, 7], minLen: 9, maxLen: 20, spine: [6, 36, 54], straight: 0.3, blue: 0.5, ice: 7, turn: 8, lives: 5 },
+  { name: '多面体',     shapes: ['gate', 'pyramid', 'star'], u: 7,     minLen: 9, maxLen: 21, spine: [7, 38, 55], straight: 0.3,  blue: 0.55, ice: 7, turn: 9,  lives: 5 },
+  { name: '多面体',     shapes: ['knot', 'frame', 'cross3'], us: [7, 5, 8], minLen: 9, maxLen: 22, spine: [7, 40, 56], straight: 0.3,  blue: 0.55, ice: 8, turn: 10, lives: 6 },
+  { name: '多面体',     shapes: ['table', 'ring', 'knot'], us: [7, 8, 7], minLen: 10, maxLen: 22, spine: [8, 40, 58], straight: 0.3, blue: 0.55, ice: 8, turn: 10, lives: 6 },
+  { name: '多面体',     shapes: ['ringv', 'star', 'spiral'], us: [7, 7, 8], minLen: 10, maxLen: 23, spine: [8, 42, 60], straight: 0.3, blue: 0.6, ice: 9, turn: 11, lives: 6 },
+  { name: '多面体',     shapes: ['gate', 'knot', 'table'], us: [8, 8, 7], minLen: 10, maxLen: 24, spine: [9, 44, 60], straight: 0.3, blue: 0.6, ice: 10, turn: 12, lives: 6 },
 ];
 // 集大成の面
 const FINALS = {
   10: { name: '集大成', label: '難関',     shape: 'cube:10',      minLen: 6, maxLen: 14, spine: [4, 24, 40], straight: 0.45, blue: 0.45, ice: 3, turn: 0, lives: 3 },
   20: { name: '集大成', label: '超難関',   shape: 'corner', u: 7, minLen: 7, maxLen: 17, spine: [6, 30, 48], straight: 0.4,  blue: 0.45, ice: 4, turn: 6, lives: 4 },
   30: { name: '集大成', label: '超絶難関', shape: 'corner', u: 8, minLen: 8, maxLen: 18, spine: [7, 36, 50], straight: 0.35, blue: 0.5,  ice: 6, turn: 8, lives: 5 },
+  40: { name: '集大成', label: '鬼難関',   shape: 'knot',   u: 6, minLen: 9, maxLen: 20, spine: [7, 38, 52], straight: 0.3,  blue: 0.5,  ice: 7, turn: 8, lives: 5 },
+  50: { name: '集大成', label: '極難関',   shape: 'ringv',  u: 7, minLen: 10, maxLen: 22, spine: [8, 40, 58], straight: 0.3, blue: 0.55, ice: 8, turn: 10, lives: 6 },
+  60: { name: '集大成', label: '神難関',   shape: 'frame',  u: 6, minLen: 10, maxLen: 24, spine: [10, 46, 60], straight: 0.3, blue: 0.6, ice: 10, turn: 12, lives: 6 },
 };
 
 export function levelConfig(level) {
@@ -187,15 +216,62 @@ export function levelConfig(level) {
     t = TIERS[tierIndex];
     shape = t.shapes[k % 3];
   }
+  const u = t.us ? t.us[(L - 1 - Math.floor(L / 10)) % 3] : t.u;
   let boxes;
   if (shape.startsWith('cube:')) { const n = +shape.slice(5); boxes = [[0, 0, 0, n, n, n]]; }
   else if (shape.startsWith('box:')) { const [w, h, d] = shape.slice(4).split(',').map(Number); boxes = [[0, 0, 0, w, h, d]]; }
-  else boxes = PATTERNS[shape].map(([i, j, k]) => [i * t.u, j * t.u, k * t.u, t.u, t.u, t.u]);
+  else boxes = PATTERNS[shape].map(([i, j, k]) => [i * u, j * u, k * u, u, u, u]);
   return {
     level: L, tier: tierIndex + 1, boxes, blue: t.blue, lives: t.lives, label: t.label || '', final: !!FINALS[L],
     maxLen: t.maxLen, minLen: t.minLen, shortLane: t.shortLane ?? 0.85, straight: t.straight, spine: t.spine, ice: t.ice, turn: t.turn,
     candidates: FINALS[L] ? 10 : 3 + tierIndex, seed: L * 104729 + 7, shapeName: t.name,
   };
+}
+
+// ---------- 作っておいた盤面の読み書き ----------
+// 盤面は事前に tools/build-levels.mjs で作り、levels/boards.json に入れて配る(スマホで毎回作ると重いため)。
+// 線は「始点のマス番号 + 1マスごとの進む向き(数字の列)」で持つ。
+const stepDir = (S, a, b) => {
+  const C = S.cells[a];
+  for (const d of S.tangentDirs(C.n)) { const t = S.step(C.p, C.n, d); if (S.cellId(t.p, t.n) === b) return d; }
+  return -1;
+};
+export function encodeBoard(g) {
+  const { S, arrows, edgesMark } = g;
+  const lineKeys = [...S.lines.keys()];
+  const blue = [];
+  lineKeys.forEach((k, i) => { if (edgesMark.get(S.lines.get(k).keys[0]) === 'blue') blue.push(i); });
+  return {
+    n: S.cells.length,
+    blue,
+    turn: S.turn ? [...S.turn] : [],
+    arrows: arrows.map((a) => {
+      let mv = '';
+      for (let i = 1; i < a.cells.length; i++) mv += stepDir(S, a.cells[i - 1], a.cells[i]);
+      const r = [a.cells[0], mv, a.dir];
+      if (a.ice !== undefined || a.key) r.push(a.ice ?? 0);
+      if (a.key) r.push(1);
+      return r;
+    }),
+  };
+}
+export function decodeBoard(cfg, data) {
+  const S = new Surface(cfg.boxes);
+  if (!data || data.n !== S.cells.length) return null;
+  const lineKeys = [...S.lines.keys()];
+  const edgesMark = new Map();
+  for (const i of data.blue) S.lines.get(lineKeys[i]).keys.forEach((e) => edgesMark.set(e, 'blue'));
+  S.turn = new Map(data.turn);
+  const arrows = data.arrows.map(([st, mv, dir, ice, key], id) => {
+    const cells = [st];
+    for (const ch of mv) { const C = S.cells[cells[cells.length - 1]]; const t = S.step(C.p, C.n, +ch); cells.push(S.cellId(t.p, t.n)); }
+    const a = { id, cells, dir };
+    if (ice) a.ice = ice;
+    if (key) a.key = true;
+    return a;
+  });
+  if (arrows.some((a) => a.cells.some((c) => c < 0))) return null;
+  return { S, arrows, edgesMark, cfg };
 }
 
 // ---------- 盤面の自動生成 ----------
@@ -260,13 +336,14 @@ export function generate(cfg) {
     const g = generateOnce(cfg, cfg.seed + i * 7777);
     const e = evaluate(g);
     if (e.depth < 0) continue;
-    const score = e.depth + 30 * (1 - e.freeRatio) + 15 * e.fill + g.arrows.length * 0.02 - 25 * (e.dirBias - 0.25);
+    const score = e.depth + 30 * (1 - e.freeRatio) + 15 * e.fill + g.arrows.length * 0.02 - (cfg.biasWeight ?? 25) * (e.dirBias - 0.25);
     list.push({ g, score, e });
   }
   // 難しい順に、穴を埋めてみる。穴が残らなかった盤面を優先して採る
   list.sort((x, y) => y.score - x.score);
-  let best = null;
+  let best = null, plugTries = 0, reseeds = 0;
   for (const c of list) {
+    plugTries++;
     plugHoles(c.g);
     c.holes = countHoles(c.g);
     if (!best || c.holes < best.holes) best = c;
@@ -275,15 +352,19 @@ export function generate(cfg) {
   // それでも穴が残るときは、別の種で作り直して穴なしを探す(最大6回)
   for (let i = count; best.holes > 0 && i < count + 6; i++) {
     const g = generateOnce(cfg, cfg.seed + i * 7777);
+    reseeds++;
     if (evaluate(g).depth < 0) continue;
     plugHoles(g);
     const h = countHoles(g);
     if (h < best.holes) best = { g, holes: h };
   }
   mergeShorts(best.g);
+  if (cfg.turn && best.holes > 0) holesToTurns(best.g);
+  rebalance(best.g, mulberry32(cfg.seed ^ 0xbead));
   best.e = evaluate(best.g);
   assignIce(best.g, cfg.ice || 0, mulberry32(cfg.seed ^ 0x51ce));
   best.g.stats = best.e;
+  best.g.genInfo = { plugTries, reseeds, holes: best.holes };
   return best.g;
 }
 
@@ -330,6 +411,149 @@ function mergeShorts(g) {
     g.arrows = g.arrows.filter((z) => !z.gone);
     g.arrows.forEach((z, i) => (z.id = i));
     if (!any) break;
+  }
+}
+
+// 仕上げ:同じ面に同じ向きの矢印が固まらないようにする。
+// 面ごとに最も多い向きの矢印を、逆向き(尾を頭にする)に付け替える。解けるときだけ残す。
+export function faceDirCounts(g) {
+  const faces = new Map();
+  for (const a of g.arrows) {
+    const k = faceOf(g.S.cells[a.cells[a.cells.length - 1]]);
+    if (!faces.has(k)) faces.set(k, [0, 0, 0, 0, 0, 0]);
+    faces.get(k)[a.dir]++;
+  }
+  return faces;
+}
+function rebalance(g, rng) {
+  const { S, edgesMark } = g;
+  const N = S.cells.length;
+  const canCross = (s) => s.kind === 'flat' || (s.kind === 'convex' && edgesMark.get(s.edge) === 'blue');
+  const nbs = (c) => { const C = S.cells[c]; const r = []; for (const d of S.tangentDirs(C.n)) { const s = S.step(C.p, C.n, d); if (canCross(s)) { const id = S.cellId(s.p, s.n); if (id >= 0) r.push([id, d]); } } return r; };
+  const headDirOf = (h, q) => { for (const [id, d] of nbs(h)) if (id === q) return neg(d); return -1; };
+  const headFace = (a) => faceOf(S.cells[a.cells[a.cells.length - 1]]);
+  // 面ごとに「空の盤面で外へ出られる向き」の数を数え、その数に応じて偏りの上限を決める
+  const empty = new Int32Array(N).fill(-1);
+  const faceCells = new Map();
+  S.cells.forEach((c, i) => { const k = faceOf(c); if (!faceCells.has(k)) faceCells.set(k, []); faceCells.get(k).push(i); });
+  const limitOf = new Map();
+  for (const [k, cs] of faceCells) {
+    const sample = cs.filter((_, i) => i % Math.max(1, Math.floor(cs.length / 12)) === 0);
+    let nd = 0;
+    for (const d of S.tangentDirs(S.cells[cs[0]].n)) {
+      let ok = 0; for (const i of sample) if (trace(S, i, d, edgesMark, empty, new Set([i])).ok) ok++;
+      if (ok >= sample.length * 0.3) nd++;
+    }
+    limitOf.set(k, nd >= 4 ? 0.34 : nd === 3 ? 0.42 : 0.6);
+  }
+  const capOf = (k, tot) => Math.max(1, Math.floor(tot * (limitOf.get(k) || 0.34) + 0.5));
+  const owner = new Int32Array(N).fill(-1);
+  const reown = () => { owner.fill(-1); g.arrows.forEach((a, i) => a.cells.forEach((c) => (owner[c] = i))); };
+  let budget = g.cfg.rbBudget ?? 250;   // 解けるかの確認回数の上限(重くしない)
+  // 付け替え案:①逆向き ②頭を隣の線の尾へ1マス伸ばす ③頭の1マスを隣の線の尾に渡す
+  const moves = (a) => {
+    const out = [];
+    const C = a.cells, h = C[C.length - 1];
+    if (C.length >= 2) { const rv = C.slice().reverse(); const d = headDirOf(rv[rv.length - 1], rv[rv.length - 2]); if (d >= 0) out.push([{ a, cells: rv, dir: d }]); }
+    for (const [x] of nbs(h)) {
+      const bi = owner[x]; if (bi < 0) continue; const b = g.arrows[bi];
+      if (b === a || b.cells[0] !== x || b.cells.length <= (b.key ? 12 : 3)) continue;
+      const d = headDirOf(x, h); if (d < 0) continue;
+      out.push([{ a, cells: [...C, x], dir: d }, { a: b, cells: b.cells.slice(1), dir: b.dir }]);
+    }
+    // ④ 隣の線の頭を1マスもらう(相手は1マス縮んで頭の向きが変わる)
+    for (const [x] of nbs(h)) {
+      const bi = owner[x]; if (bi < 0) continue; const b = g.arrows[bi];
+      if (b === a || b.cells[b.cells.length - 1] !== x || b.cells.length <= (b.key ? 12 : 3)) continue;
+      const d = headDirOf(x, h), bd = headDirOf(b.cells[b.cells.length - 2], b.cells[b.cells.length - 3]);
+      if (d < 0 || bd < 0) continue;
+      out.push([{ a, cells: [...C, x], dir: d }, { a: b, cells: b.cells.slice(0, -1), dir: bd }]);
+    }
+    // ⑤ 自分の頭を隣の線の頭の先につなぐ(相手が1マス伸び、自分は1マス縮む)
+    if (C.length >= 4) {
+      const d = headDirOf(C[C.length - 2], C[C.length - 3]);
+      if (d >= 0) for (const [x] of nbs(h)) {
+        const bi = owner[x]; if (bi < 0) continue; const b = g.arrows[bi];
+        if (b === a || b.cells[b.cells.length - 1] !== x) continue;
+        const bd = headDirOf(h, x); if (bd < 0) continue;
+        out.push([{ a, cells: C.slice(0, -1), dir: d }, { a: b, cells: [...b.cells, h], dir: bd }]);
+      }
+    }
+    if (C.length >= 4) {
+      const d = headDirOf(C[C.length - 2], C[C.length - 3]);
+      if (d >= 0) for (const [x] of nbs(h)) {
+        const bi = owner[x]; if (bi < 0) continue; const b = g.arrows[bi];
+        if (b === a || b.cells[0] !== x) continue;
+        out.push([{ a, cells: C.slice(0, -1), dir: d }, { a: b, cells: [h, ...b.cells], dir: b.dir }]);
+      }
+    }
+    return out;
+  };
+  for (let pass = 0; pass < 6 && budget > 0; pass++) {
+    let any = false;
+    reown();
+    const faces = faceDirCounts(g);
+    const over = [];
+    for (const [k, v] of faces) {
+      const tot = v.reduce((x, y) => x + y, 0);
+      if (tot < 3) continue;
+      const mx = Math.max(...v);
+      if (mx > capOf(k, tot)) over.push([k, v.indexOf(mx)]);
+    }
+    for (const [k, dom] of shuffle(over, rng)) {
+      const v = faces.get(k);
+      for (const a of shuffle(g.arrows.filter((z) => z.dir === dom && headFace(z) === k), rng)) {
+        if (budget <= 0) break;
+        if (v[dom] <= capOf(k, v.reduce((x, y) => x + y, 0))) break;
+        const mvs = moves(a);
+        for (const mv of shuffle(mvs, rng)) {
+          const nd = mv[0].dir, nk = faceOf(S.cells[mv[0].cells[mv[0].cells.length - 1]]);
+          if (nd === dom && nk === k) continue;
+          // 付け替えで動く頭(自分と相手)をまとめて数え直し、偏りが全体で減るときだけ試す
+          const before = [], after = [];
+          for (const m of mv) { before.push([headFace(m.a), m.a.dir]); after.push([faceOf(S.cells[m.cells[m.cells.length - 1]]), m.dir]); }
+          const over = (k2, arr) => { const tot = arr.reduce((x, y) => x + y, 0); return Math.max(0, Math.max(...arr) - capOf(k2, tot)); };
+          const touched = new Set([...before, ...after].map((x) => x[0]));
+          let ex0 = 0, ex1 = 0; const tmp = new Map();
+          for (const k2 of touched) { const arr = (faces.get(k2) || [0, 0, 0, 0, 0, 0]).slice(); ex0 += over(k2, arr); tmp.set(k2, arr); }
+          for (const [k2, d2] of before) tmp.get(k2)[d2]--;
+          for (const [k2, d2] of after) tmp.get(k2)[d2]++;
+          for (const [k2, arr] of tmp) ex1 += over(k2, arr);
+          if (ex1 >= ex0) continue;
+          const saves = mv.map((m) => ({ m, cells: m.a.cells, dir: m.a.dir }));
+          mv.forEach((m) => { m.a.cells = m.cells; m.a.dir = m.dir; });
+          budget--;
+          if (solvable(g)) {
+            for (const [k2, arr] of tmp) faces.set(k2, arr);
+            v.splice(0, 6, ...faces.get(k));
+            reown(); any = true; break;
+          }
+          saves.forEach((x) => { x.m.a.cells = x.cells; x.m.a.dir = x.dir; });
+        }
+      }
+    }
+    if (!any) break;
+  }
+  // 「出られる向きの数に応じた上限」を超える面の数(評価用)
+  let bad = 0;
+  for (const [k, v] of faceDirCounts(g)) { const tot = v.reduce((x, y) => x + y, 0); if (tot >= 3 && Math.max(...v) > capOf(k, tot)) bad++; }
+  g.biasFaces = bad;
+}
+
+// 仕上げ:どうしても埋まらなかった1〜数マスの空白を、曲がり角マスにする(解けるときだけ)
+function holesToTurns(g) {
+  const { S, arrows, edgesMark } = g;
+  const used = new Uint8Array(S.cells.length);
+  arrows.forEach((a) => a.cells.forEach((c) => (used[c] = 1)));
+  const empty = new Int32Array(S.cells.length).fill(-1);
+  for (let c = 0; c < used.length; c++) {
+    if (used[c] || S.turn.has(c)) continue;
+    for (const d of S.tangentDirs(S.cells[c].n)) {
+      if (!trace(S, c, d, edgesMark, empty, new Set([c])).ok) continue;
+      S.turn.set(c, d);
+      if (solvable(g)) break;
+      S.turn.delete(c);
+    }
   }
 }
 
@@ -472,7 +696,15 @@ function assignIce(g, count, rng) {
   for (const a of arrows) if (a.ice !== undefined && a.ice < 3) delete a.ice;
 }
 
-function generateOnce(cfg, seed) {
+export const PROBE = { on: false, log: [] };
+function probeBias(tag, S, arrows) {
+  if (!PROBE.on) return;
+  const faces = new Map();
+  for (const a of arrows) { if (a.dead || a.gone || a.dir < 0) continue; const k = faceOf(S.cells[a.cells[a.cells.length - 1]]); if (!faces.has(k)) faces.set(k, [0,0,0,0,0,0]); faces.get(k)[a.dir]++; }
+  let sm = 0, tt = 0; for (const v of faces.values()) { const t = v.reduce((x, y) => x + y, 0); if (t < 4) continue; sm += Math.max(...v); tt += t; }
+  PROBE.log.push([tag, tt ? sm / tt : 0]);
+}
+export function generateOnce(cfg, seed) {
   // 作り方:①面を向きのばらばらな矢印で隙間なく埋める → ②外す順に試し、
   // 詰まったら詰まっている矢印の向きを逆にして先へ進める → ③それでも残る隙間は、
   // 解ける順番を崩さない矢印の尾を伸ばして埋める。最後に評価して解けるものだけ使う。
@@ -511,9 +743,27 @@ function generateOnce(cfg, seed) {
   // ⓪ 曲がり角マス:矢印を置かないマス。飛ぶ道がここで曲がる。互いに離して置く。
   const ban = new Uint8Array(N);
   S.turn = new Map();
-  for (let k = 0, t = 0; k < (cfg.turn || 0) && t < 400; t++) {
+  // 半分強は「壁の手前」に置く:壁(へこんだ角)へ向いた矢印も、ここで曲がって外へ出られるようになる。
+  // 壁に挟まれた面は出口の向きが限られ、同じ向きの矢印ばかりになりやすいので、その偏りを崩す役。
+  const wallTurns = Math.ceil((cfg.turn || 0) * 0.6);
+  const wallSide = (c) => {
+    const C = S.cells[c];
+    for (const w of shuffle(S.tangentDirs(C.n).slice(), rng)) {
+      const s1 = S.step(C.p, C.n, w);
+      let near = s1.kind === 'concave';
+      if (!near && s1.kind === 'flat') near = S.step(s1.p, s1.n, w).kind === 'concave';
+      if (!near) continue;
+      if (S.step(C.p, C.n, neg(w)).kind !== 'flat') continue;     // 後ろに矢印が並べる列があること
+      const ds = shuffle(S.tangentDirs(C.n).filter((d) => d !== w && d !== neg(w)), rng);
+      for (const d of ds) if (trace(S, c, d, edgesMark, empty, new Set([c])).ok) return d;
+    }
+    return -1;
+  };
+  for (let k = 0, t = 0; k < (cfg.turn || 0) && t < 1200; t++) {
     const c = Math.floor(rng() * N);
     const C = S.cells[c];
+    let wd = -1;
+    if (k < wallTurns && t < 900) { wd = wallSide(c); if (wd < 0) continue; }
     // ほかの曲がり角マスと同じ面の同じ列・行に置かない(道が行き来して回り続けないように)
     let clash = false;
     for (const [o] of S.turn) {
@@ -523,7 +773,7 @@ function generateOnce(cfg, seed) {
       if (same >= 2) { clash = true; break; }
     }
     if (clash) continue;
-    const d = S.tangentDirs(C.n)[Math.floor(rng() * 4)];
+    const d = wd >= 0 ? wd : S.tangentDirs(C.n)[Math.floor(rng() * 4)];
     // そのマスから曲がった先が、空の盤面で外へ抜けられること
     if (!trace(S, c, d, edgesMark, empty, new Set([c])).ok) continue;
     S.turn.set(c, d); ban[c] = 1; k++;
@@ -571,6 +821,7 @@ function generateOnce(cfg, seed) {
     if (best) add(best.cells, best.dir, { key: true });
   }
 
+  const fdCount = new Map();   // 面ごと・向きごとの頭の数
   // ② 残りを、長くくねる線で埋める。行き先は「空きの少ないマス」を優先し、隙間を残さないようにする
   const order = shuffle([...Array(N).keys()], rng).sort((x, y) => freeNb(x) - freeNb(y));
   for (const st of order) {
@@ -592,7 +843,16 @@ function generateOnce(cfg, seed) {
       let m;
       const straight = moves.find((x) => x.od === dir);
       const wrap = moves.find((x) => S.cells[x.id].n !== S.cells[cur].n);
-      if (wrap && rng() < 0.75) m = wrap;            // 青い角があれば隣の面へ回り込む
+      const fdOf = (id, d) => { const v = fdCount.get(faceOf(S.cells[id])); return v ? v[d] : 0; };
+      const nearEnd = cells.length >= target - 2;
+      if (cells.length === 1) {
+        // 最初の一歩:始点が頭になったときの向き(一歩目の逆)が、その面で少ない向きになるように
+        shuffle(moves, rng); moves.sort((x, y) => (x.nb - y.nb) * 2 + fdOf(st, neg(x.od)) - fdOf(st, neg(y.od))); m = moves[0];
+      } else if (nearEnd) {
+        // 終わり際:回り込まず、その面で少ない向きへ進む(線の終わりが頭になったときの向き)
+        shuffle(moves, rng); moves.sort((x, y) => (x.nb - y.nb) * 2 + fdOf(x.id, x.dir) - fdOf(y.id, y.dir)); m = moves[0];
+      }
+      else if (wrap && rng() < 0.75) m = wrap;            // 青い角があれば隣の面へ回り込む
       else if (straight && rng() < cfg.straight) m = straight;
       else { shuffle(moves, rng); moves.sort((x, y) => x.nb - y.nb); m = moves[0]; }
       cells.push(m.id); occ[m.id] = -2; dir = m.dir;
@@ -613,15 +873,23 @@ function generateOnce(cfg, seed) {
       const laneLen = (cs, d) => trace(S, cs[cs.length - 1], d, edgesMark, empty, new Set(cs)).steps.length;
       if (da !== null) opts.push([A, da, laneLen(A, da)]);
       if (db !== null) opts.push([B, db, laneLen(B, db)]);
-      // 飛ぶ道の短い方の端を頭にする(長い体でほかの線をふさぎ、自分は抜け道の近くにいる)
-      if (opts.length === 2 && rng() < cfg.shortLane) opts.sort((x, y) => x[2] - y[2]);
-      else shuffle(opts, rng);
+      // その面にまだ少ない向きを優先する(同じ面に同じ向きが固まらないように)。
+      // 同じくらいなら、飛ぶ道の短い方の端を頭にする(長い体でほかの線をふさぎ、自分は抜け道の近くにいる)
+      const fdc = (cs, d) => { const v = fdCount.get(faceOf(S.cells[cs[cs.length - 1]])); return v ? v[d] : 0; };
+      if (opts.length === 2) {
+        const ca = fdc(opts[0][0], opts[0][1]), cb = fdc(opts[1][0], opts[1][1]);
+        if (ca !== cb) opts.sort((x, y) => fdc(x[0], x[1]) - fdc(y[0], y[1]));
+        else if (rng() < cfg.shortLane) opts.sort((x, y) => x[2] - y[2]);
+        else shuffle(opts, rng);
+      }
       if (opts.length) fit = opts[0];
     }
     if (!fit) continue;
     add(fit[0], fit[1]);
+    { const k = faceOf(S.cells[fit[0][fit[0].length - 1]]); if (!fdCount.has(k)) fdCount.set(k, [0, 0, 0, 0, 0, 0]); fdCount.get(k)[fit[1]]++; }
   }
 
+  probeBias('2', S, arrows);
   // ②' 短い線と1マスの隙間を、隣の線の端につないで長くする
   const isShort = (a) => a.cells.length < cfg.minLen;
   const cap = cfg.maxLen + cfg.minLen;
@@ -661,6 +929,7 @@ function generateOnce(cfg, seed) {
     if (!merged) break;
   }
 
+  probeBias('2b', S, arrows);
   // ③ 外す順に試す。全員詰まったら、詰まった矢印のどれかを逆向きにして先へ進める。
   const reverseOf = (a) => {
     if (a.cells.length < 2) return null;
@@ -687,14 +956,21 @@ function generateOnce(cfg, seed) {
     }
     // 詰まった:逆向きにすると出られる矢印を探す(鍵と扇は最後まで触らない)
     const cand = shuffle([...left], rng).sort((x, y) => (arrows[x].key || arrows[x].fan ? 1 : 0) - (arrows[y].key || arrows[y].fan ? 1 : 0));
-    let fixed = false;
+    // 逆向きにして出られる線のうち、面の向きの偏りがいちばん良くなる線を選ぶ
+    const fdAll = new Map();
+    for (const z of arrows) { if (z.dead) continue; const k = faceOf(S.cells[z.cells[z.cells.length - 1]]); if (!fdAll.has(k)) fdAll.set(k, [0, 0, 0, 0, 0, 0]); fdAll.get(k)[z.dir]++; }
+    const fdv = (cs, d) => { const v = fdAll.get(faceOf(S.cells[cs[cs.length - 1]])); return v ? v[d] : 0; };
+    let pick = null, found = 0;
     for (const id of cand) {
       const a = arrows[id], r = reverseOf(a);
       if (!r) continue;
       const tr = trace(S, r.cells[r.cells.length - 1], r.dir, edgesMark, occ, new Set(r.cells));
-      if (tr.ok) { a.cells = r.cells; a.dir = r.dir; fixed = true; dbg.rev++; break; }
+      if (!tr.ok) continue;
+      const gain = fdv(a.cells, a.dir) - 1 - fdv(r.cells, r.dir) - (a.key || a.fan ? 100 : 0);
+      if (!pick || gain > pick.gain) pick = { a, r, gain };
+      if (++found >= 3) break;
     }
-    if (fixed) continue;
+    if (pick) { pick.a.cells = pick.r.cells; pick.a.dir = pick.r.dir; dbg.rev++; continue; }
     // 道をふさいでいる線の「尾の先」なら、そこまで尾を削る(長い線は長いまま。削った所は後で埋める)
     let best = null;
     for (const id of left) {
@@ -737,7 +1013,9 @@ function generateOnce(cfg, seed) {
         const f = { cells, dir: headDir(cells[cells.length - 1], cells[cells.length - 2]) };
         const r = reverseOf(f);
         const sets = new Set(cells);
-        if (r && trace(S, r.cells[r.cells.length - 1], r.dir, edgesMark, occ, sets).ok) return r;
+        // 出られる向きを優先し、どちらも同じなら面に少ない向きにする
+        const rOk = r && trace(S, r.cells[r.cells.length - 1], r.dir, edgesMark, occ, sets).ok;
+        if (rOk) { const fOk = trace(S, f.cells[f.cells.length - 1], f.dir, edgesMark, occ, sets).ok; if (!fOk || fdv(r.cells, r.dir) <= fdv(f.cells, f.dir)) return r; }
         return f;
       });
       V.cells = made[0].cells; V.dir = made[0].dir;
@@ -760,6 +1038,7 @@ function generateOnce(cfg, seed) {
   occ.fill(-1);
   arrows = keep.map((a, i) => { const b = { id: i, cells: a.cells, dir: a.dir }; if (a.key) b.key = true; b.cells.forEach((c) => (occ[c] = i)); return b; });
 
+  probeBias('3', S, arrows);
   // ④ 空白を埋める。外す順番を決め、各線が「外れるときに通る道」を記録してから、
   //    順番を崩さない形でだけ ①尾を伸ばす ②頭を道の方へ伸ばす ③空白に新しい線を差し込む を繰り返す。
   //    ord[a] = 外す順番(小さいほど先)。users[c] = マス c を通って外れる線の一覧。
@@ -779,6 +1058,11 @@ function generateOnce(cfg, seed) {
     arrows.forEach((a) => a.cells.forEach((c) => (occ[c] = a.id)));
     arrows.forEach((a) => laneOf[a.id].forEach((c) => users[c].push(a.id)));
   }
+  const fd4 = new Map();
+  const fdKey = (cs) => faceOf(S.cells[cs[cs.length - 1]]);
+  const fdGet = (cs, d) => { const v = fd4.get(fdKey(cs)); return v ? v[d] : 0; };
+  const fdAdd = (cs, d, k = 1) => { const key = fdKey(cs); if (!fd4.has(key)) fd4.set(key, [0, 0, 0, 0, 0, 0]); fd4.get(key)[d] += k; };
+  arrows.forEach((a) => fdAdd(a.cells, a.dir));
   const minUser = (c, except) => { let m = Infinity; for (const u of users[c]) if (u !== except && ordv[u] < m) m = ordv[u]; return m; };
   const isHole = (c) => c >= 0 && occ[c] === -1 && !ban[c];
   const capOf = (a) => (a.key ? spMax : cfg.maxLen + cfg.minLen);
@@ -801,7 +1085,9 @@ function generateOnce(cfg, seed) {
       if (y === undefined || !isHole(y) || minUser(y, a.id) <= ordv[a.id]) continue;
       const nd = headDir(y, a.cells[a.cells.length - 1]);
       if (nd < 0) continue;
+      fdAdd(a.cells, a.dir, -1);
       a.cells.push(y); a.dir = nd; occ[y] = a.id;
+      fdAdd(a.cells, a.dir);
       laneOf[a.id].shift();
       users[y] = users[y].filter((u) => u !== a.id);
       changed = true;
@@ -834,7 +1120,9 @@ function generateOnce(cfg, seed) {
           const x = t0.id;
           occ[x] = -1;
           let ins = null;
-          for (const cs of [[c0, x], [x, c0]]) {
+          const pairs = [[c0, x], [x, c0]];
+          pairs.sort((P, Q) => fdGet(P, headDir(P[1], P[0])) - fdGet(Q, headDir(Q[1], Q[0])));
+          for (const cs of pairs) {
             const d = headDir(cs[1], cs[0]);
             if (d < 0) continue;
             let tMax = Math.min(minUser(c0, -1), minUser(x, -1));
@@ -846,6 +1134,7 @@ function generateOnce(cfg, seed) {
           if (!ins) { occ[x] = b.id; continue; }
           b.cells.shift();
           if (ins.t > maxOrd) maxOrd = Math.ceil(ins.t);
+          fdAdd(ins.cs, ins.d);
           const na = { id: arrows.length, cells: ins.cs, dir: ins.d };
           arrows.push(na); ordv[na.id] = ins.t; laneOf[na.id] = ins.lane;
           na.cells.forEach((c) => (occ[c] = na.id));
@@ -865,11 +1154,13 @@ function generateOnce(cfg, seed) {
           const t = tMax === Infinity ? ++maxOrd + rng() * 0.5 : tMax - 0.001 - rng() * 0.0005;
           const tr = trace(S, cs[cs.length - 1], d, edgesMark, occ, new Set(cs), -1, (id) => ordv[id] < t);
           if (!tr.ok) continue;
-          if (!best || cs.length > best.cs.length) best = { cs, d, t, lane: tr.steps.map((st) => st.id) };
+          const sc = cs.length - 1.5 * fdGet(cs, d);
+          if (!best || sc > best.sc) best = { cs, d, t, sc, lane: tr.steps.map((st) => st.id) };
         }
       }
       if (!best) continue;
       const a = { id: arrows.length, cells: best.cs, dir: best.d };
+      fdAdd(best.cs, best.d);
       arrows.push(a); ordv[a.id] = best.t; laneOf[a.id] = best.lane;
       a.cells.forEach((c) => (occ[c] = a.id));
       best.lane.forEach((c) => users[c].push(a.id));
@@ -877,6 +1168,7 @@ function generateOnce(cfg, seed) {
     }
     if (!changed) break;
   }
+  probeBias('4', S, arrows);
   return { S, arrows, edgesMark, cfg, dbg };
 }
 

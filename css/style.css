@@ -52,8 +52,8 @@ body.wrong::after { animation: wrong 0.6s ease-out; }
   background: rgba(255, 255, 255, 0.78); display: grid; place-items: center; color: var(--ink);
   box-shadow: 0 2px 8px rgba(31, 42, 68, 0.08);
 }
-.legend { display: flex; justify-content: center; gap: 14px; margin-top: 8px; font-size: 13px; font-weight: 600; }
-.legend span { background: rgba(255,255,255,0.7); border-radius: 999px; padding: 4px 10px; display: inline-flex; align-items: center; gap: 6px; }
+.legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 10px; margin-top: 8px; font-size: 13px; font-weight: 600; }
+.legend span { background: rgba(255,255,255,0.7); border-radius: 999px; padding: 4px 10px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .sw { width: 18px; height: 5px; border-radius: 3px; display: inline-block; }
 .sw.blue { background: #0ea5e9; }
 .sw.gold { background: #f59e0b; }
@@ -171,6 +171,9 @@ ul.doc { padding-left: 34px; }
 .rank-4 { background: #f08c00; }
 .rank-7 { background: #e03131; }
 .rank-10 { background: linear-gradient(135deg, #7048e8, #c2255c); box-shadow: 0 0 0 2px rgba(112, 72, 232, .25); }
+.rank-13 { background: linear-gradient(135deg, #c92a2a, #5c0f0f); }
+.rank-16 { background: linear-gradient(135deg, #212529, #862e9c); box-shadow: 0 0 0 2px rgba(134, 46, 156, .3); }
+.rank-19 { background: linear-gradient(135deg, #f59f00, #d6336c, #5f3dc4); box-shadow: 0 0 0 2px rgba(245, 159, 0, .35); }
 #level, .rank { white-space: nowrap; }
 @media (max-width: 400px) {
   #level { padding: 6px 10px; font-size: 15px; gap: 6px; }
