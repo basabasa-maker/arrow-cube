@@ -193,7 +193,7 @@ ul.doc { padding-left: 34px; }
 
 /* 保存したときのお知らせ */
 #toast {
-  position: fixed; left: 50%; top: calc(var(--safe-t) + 110px); transform: translate(-50%, -10px);
+  position: fixed; left: 50%; top: calc(var(--safe-t) + 150px); transform: translate(-50%, -10px);
   background: rgba(31, 42, 68, 0.9); color: #fff; font-size: 14px; font-weight: 600;
   padding: 10px 16px; border-radius: 12px; pointer-events: none; opacity: 0; transition: opacity .25s, transform .25s;
   z-index: 20; max-width: 90vw; text-align: center;

@@ -298,7 +298,7 @@ function loadLevel(level, opts = {}) {
   resetView();
   hideOverlays();
   const p = savedProgress(level);
-  if (p && opts.resume) restoreProgress(p);
+  if (p && opts.resume) { restoreProgress(p); setTimeout(() => toast(`保存した所から再開しました(残り${remaining}本)`), 50); }
   updateHud();
   showLevelHint(cfg);
   if (opts.intro && !(p && opts.resume)) startIntro();
@@ -527,7 +527,11 @@ function showClearCard() {
 }
 function onFail() {
   sfx.fail();
-  $('btn-retry-saved').hidden = !savedProgress(save.level);
+  // 保存があるときは「保存した所から再開」を大きく先頭に、「最初から」は控えめにして押し間違えを防ぐ
+  const p = savedProgress(save.level);
+  $('btn-retry-saved').hidden = !p;
+  if (p) $('btn-retry-saved').textContent = `保存した所から再開(残り${G.arrows.length - p.removed.length}本)`;
+  $('btn-retry').className = p ? 'secondary' : 'primary';
   $('ov-fail').classList.add('show');
 }
 

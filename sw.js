@@ -3,7 +3,7 @@
 //       つながらないときだけ保存しておいた分を使う。→ 版を上げれば次に開いたとき必ず新しくなる。
 // SW_BUILD は js/version.js の APP_VERSION と同じ番号にそろえる(このファイルの中身が変わることで、
 // 古い仕組みが入った端末でも新しい仕組みに入れ替わる)。
-const SW_BUILD = '1.6.1';
+const SW_BUILD = '1.6.2';
 const CACHE = `arrowcube-${SW_BUILD}`;
 const ASSETS = [
   './', './index.html', './manifest.webmanifest', './css/style.css',
