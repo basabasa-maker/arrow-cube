@@ -42,12 +42,16 @@ camera.add(camLight);
 const controls = new TrackballControls(camera, canvas);
 controls.rotateSpeed = 2.2;   // 指の動きに対する回転量(小さいほど重い)
 controls.zoomSpeed = 1.2;
-controls.noPan = true;
+controls.noPan = false;   // 2本指で動かすと平行移動(大きな立体の端を寄って見る)
+controls.panSpeed = 0.6;
 controls.staticMoving = false;
 controls.dynamicDampingFactor = 0.3;  // 指を離した後の惰性(大きいほど早く止まる)
 
+// pivot:立体の中心。始まりの回転はこれを回す。world:立体そのもの(角が原点)
+const pivot = new THREE.Group();
+scene.add(pivot);
 const world = new THREE.Group();
-scene.add(world);
+pivot.add(world);
 
 // ---------- 状態 ----------
 let G = null;            // 生成した盤面
@@ -55,6 +59,9 @@ let occ = null;          // マス → 矢印番号
 let arrowObjs = [];      // 矢印ごとの描画と経路
 let surfaceMesh = null;
 let hearts = 5, remaining = 0, busyEnd = false, removedCount = 0;
+let misses = 0;          // ハートを減らした回数(0のままクリアでパーフェクト)
+let removedOrder = [];   // 飛ばした順(保存用)
+let intro = null;        // 始まりの回転 {t, dur}
 let fitRadius = 5;
 const anims = new Set();
 
@@ -244,11 +251,12 @@ function iceBadge(num) {
   sp.scale.set(0.95, 0.95, 1);
   return sp;
 }
+function baseColor(o) { return o.wrong ? COLORS.wrong : o.frozen ? COLORS.ice : COLORS.arrow; }
 function setIce(o) {
   const left = o.a.ice !== undefined ? o.a.ice - removedCount : 0;
   if (o.badge) { world.remove(o.badge); o.badge.material.map.dispose(); o.badge = null; }
   o.frozen = left > 0;
-  if (!o.gone) o.mat.color.setHex(o.frozen ? COLORS.ice : COLORS.arrow);
+  if (!o.gone) o.mat.color.setHex(baseColor(o));
   if (!o.frozen) return;
   const C = G.S.cells[o.a.cells[o.a.cells.length - 1]];
   o.badge = iceBadge(left);
@@ -263,7 +271,8 @@ function clearWorld() {
   anims.clear();
 }
 
-function loadLevel(level) {
+// opts.intro:立体をゆっくり回して見せる / opts.ask:保存した続きがあれば聞く / opts.resume:保存した続きから始める
+function loadLevel(level, opts = {}) {
   level = Math.max(1, Math.min(MAX_LEVEL, level));
   clearWorld();
   save.level = level; persist();
@@ -282,20 +291,83 @@ function loadLevel(level) {
   world.position.set(-S.size[0] / 2, -S.size[1] / 2, -S.size[2] / 2);
 
   hearts = cfg.lives; remaining = G.arrows.length; busyEnd = false;
+  misses = 0; removedOrder = [];
   fitRadius = 0.5 * Math.hypot(...S.size);
   resetView();
-  updateHud();
   hideOverlays();
+  const p = savedProgress(level);
+  if (p && opts.resume) restoreProgress(p);
+  updateHud();
   showLevelHint(cfg);
+  if (opts.intro && !(p && opts.resume)) startIntro();
+  if (p && opts.ask && !opts.resume) $('ov-resume').classList.add('show');
+}
+
+// ---------- 始まりの回転 ----------
+function startIntro() {
+  intro = { t: 0, dur: 6.5 };
+}
+function stopIntro() { intro = null; }
+function stepIntro(dt) {
+  if (!intro) return;
+  intro.t += dt;
+  const k = Math.min(1, intro.t / intro.dur);
+  const e = k < 0.5 ? 2 * k * k : 1 - 2 * (1 - k) * (1 - k);   // ゆっくり始まり、ゆっくり止まる
+  pivot.rotation.set(0.55 * Math.sin(2 * Math.PI * e), 2 * Math.PI * e, 0);
+  if (k >= 1) { pivot.rotation.set(0, 0, 0); intro = null; }
+}
+
+// ---------- 途中の保存 ----------
+// 同じ盤面か確かめる印(盤面が作り直されたら古い保存は使わない)
+function boardSig() {
+  let h = G.arrows.length * 31 + G.S.cells.length;
+  for (const a of G.arrows) h = (h * 33 + a.cells[0] * 7 + a.cells.length + a.dir) >>> 0;
+  return h;
+}
+function savedProgress(level) {
+  const p = save.progress;
+  return p && p.level === level && p.sig === boardSig() ? p : null;
+}
+function saveProgress() {
+  if (busyEnd || !G) return;
+  save.progress = {
+    level: save.level, sig: boardSig(), removed: removedOrder.slice(), hearts, misses,
+    wrong: arrowObjs.filter((o) => o.wrong && !o.gone).map((o) => o.a.id), at: Date.now(),
+  };
+  persist();
+  toast('保存しました。次に開くと続きから遊べます');
+}
+function restoreProgress(p) {
+  for (const id of p.removed) {
+    const o = arrowObjs[id];
+    if (!o || o.gone) continue;
+    o.a.cells.forEach((c) => (occ[c] = -1));
+    o.gone = true; world.remove(o.mesh);
+    remaining--; removedCount++; removedOrder.push(id);
+  }
+  for (const id of p.wrong) if (arrowObjs[id]) arrowObjs[id].wrong = true;
+  arrowObjs.forEach((o) => { if (!o.gone) setIce(o); });
+  hearts = p.hearts; misses = p.misses;
+}
+function clearProgress() { if (save.progress && save.progress.level === save.level) { delete save.progress; persist(); } }
+let toastTimer = 0;
+function toast(text) {
+  const el = $('toast');
+  el.textContent = text;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
 }
 
 function resetView() {
+  stopIntro();
+  pivot.rotation.set(0, 0, 0);
   const dir = new THREE.Vector3(1, 0.85, 1.5).normalize();
   camera.up.set(0, 1, 0);
   controls.target.set(0, 0, 0);
   camera.position.copy(dir.multiplyScalar(fitDistance()));
   camera.lookAt(0, 0, 0);
-  controls.minDistance = fitRadius * 1.15;
+  controls.minDistance = Math.min(fitRadius * 1.15, Math.max(6, fitRadius * 0.3));
   controls.maxDistance = fitRadius * 6;
 }
 
@@ -354,7 +426,7 @@ function onTapArrow(o) {
     appendFlight(S, path, tr);
     a.cells.forEach((c) => (occ[c] = -1));
     o.gone = true; o.moving = true;
-    remaining--; removedCount++;
+    remaining--; removedCount++; removedOrder.push(a.id);
     arrowObjs.forEach((x) => { if (!x.gone && x.frozen) setIce(x); });
     sfx.fly();
     updateHud();
@@ -362,10 +434,12 @@ function onTapArrow(o) {
     if (remaining === 0) { busyEnd = true; setTimeout(onClear, 750); }
   } else {
     // ぶつかる:ぶつかる手前まで進んで戻る
+    // 一度まちがえた矢印(赤)をもう一度触っても、ハートは減らさない
     o.moving = true;
-    hearts--;
     sfx.bonk();
-    flashWrong();
+    const first = !o.wrong;
+    if (first) { hearts--; misses++; flashWrong(); }
+    o.wrong = true;
     updateHud();
     const stopAt = path.cellArc[path.cellArc.length - 1] - o.len + 0.38;
     o.mat.color.setHex(COLORS.wrong);
@@ -375,9 +449,8 @@ function onTapArrow(o) {
       return k < 0.5 ? stopAt * easeOut(k * 2) : stopAt * (1 - easeIn((k - 0.5) * 2));
     }, dur, () => {
       o.moving = false;
-      setTimeout(() => { if (!o.gone) o.mat.color.setHex(o.frozen ? COLORS.ice : COLORS.arrow); }, 600);
     });
-    if (hearts <= 0) { busyEnd = true; setTimeout(onFail, 700); }
+    if (first && hearts <= 0) { busyEnd = true; setTimeout(onFail, 700); }
   }
 }
 const easeOut = (x) => 1 - (1 - x) * (1 - x);
@@ -401,6 +474,7 @@ function stepAnims(dt) {
 let down = null, activePointers = 0;
 canvas.addEventListener('pointerdown', (e) => {
   unlockAudio();
+  stopIntro();
   activePointers++;
   down = activePointers === 1 ? { x: e.clientX, y: e.clientY, t: performance.now() } : null;
 });
@@ -435,23 +509,31 @@ function flashWrong() {
 function hideOverlays() { document.querySelectorAll('.overlay').forEach((el) => el.classList.remove('show')); }
 
 function onClear() {
+  clearProgress();
+  if (misses === 0) { perfect(); return; }
   sfx.clear();
+  showClearCard();
+}
+function showClearCard() {
   const isLast = save.level >= MAX_LEVEL;
   save.maxLevel = Math.min(MAX_LEVEL, Math.max(save.maxLevel, save.level + 1));
   persist();
+  $('clear-perfect').hidden = misses !== 0;
   $('clear-level').textContent = isLast ? `全${MAX_LEVEL}レベル クリア` : `Level ${save.level} クリア`;
   $('btn-next').textContent = isLast ? 'レベル1から遊ぶ' : '次のレベルへ';
   $('ov-clear').classList.add('show');
 }
 function onFail() {
   sfx.fail();
+  $('btn-retry-saved').hidden = !savedProgress(save.level);
   $('ov-fail').classList.add('show');
 }
 
 function showLevelHint(cfg) {
   const el = $('hint');
   let text = '';
-  if (cfg.final) text = `集大成【${cfg.label}】`;
+  if (cfg.artName) text = cfg.final ? `集大成【${cfg.label}】\n${cfg.artName}` : cfg.artName;
+  else if (cfg.final) text = `集大成【${cfg.label}】`;
   else if (cfg.level <= 2) text = 'タップで矢印が飛ぶ。ドラッグで回転。ぶつかるとハートが減る';
   else {
     const parts = [];
@@ -468,9 +550,13 @@ function showLevelHint(cfg) {
   $('legend-ice').hidden = !G.arrows.some((a) => a.ice !== undefined);
 }
 
-$('btn-next').addEventListener('click', () => loadLevel(save.level >= MAX_LEVEL ? 1 : save.level + 1));
+$('btn-next').addEventListener('click', () => { stopFireworks(); loadLevel(save.level >= MAX_LEVEL ? 1 : save.level + 1, { intro: true, ask: true }); });
 $('btn-retry').addEventListener('click', () => loadLevel(save.level));
+$('btn-retry-saved').addEventListener('click', () => loadLevel(save.level, { resume: true }));
 $('btn-restart').addEventListener('click', () => loadLevel(save.level));
+$('btn-save').addEventListener('click', saveProgress);
+$('btn-resume').addEventListener('click', () => loadLevel(save.level, { resume: true }));
+$('btn-fresh').addEventListener('click', () => { $('ov-resume').classList.remove('show'); startIntro(); });
 $('btn-view').addEventListener('click', resetView);
 
 // 設定
@@ -487,7 +573,7 @@ function openSettings() {
 $('set-sound').addEventListener('change', (e) => { save.sound = e.target.checked; setSound(save.sound); persist(); });
 $('lv-minus').addEventListener('click', () => { pickLevel = Math.max(1, pickLevel - 1); $('pick-level').textContent = pickLevel; });
 $('lv-plus').addEventListener('click', () => { pickLevel = Math.min(save.maxLevel, pickLevel + 1); $('pick-level').textContent = pickLevel; });
-$('lv-go').addEventListener('click', () => { $('ov-settings').classList.remove('show'); loadLevel(pickLevel); });
+$('lv-go').addEventListener('click', () => { $('ov-settings').classList.remove('show'); loadLevel(pickLevel, { intro: true, ask: true }); });
 $('btn-reset-data').addEventListener('click', () => {
   if (!confirm('進行状況を消して、レベル1からやり直します。よろしいですか?')) return;
   localStorage.removeItem(STORE_KEY);
@@ -496,7 +582,7 @@ $('btn-reset-data').addEventListener('click', () => {
 // 「更新を確認」:公開中の版と比べ、新しければ古い保存分を捨てて最新版を読み込み直す
 const UPDATE_FILES = [
   './', './index.html', './manifest.webmanifest', './css/style.css',
-  './js/main.js', './js/game.js', './js/audio.js', './js/version.js', './sw.js', './levels/boards.json',
+  './js/main.js', './js/game.js', './js/shapes.js', './js/audio.js', './js/version.js', './sw.js', './levels/boards.json',
 ];
 async function applyUpdate(ver) {
   // 1. 端末に入っているオフライン用の仕組みと保存分をすべて外す
@@ -532,6 +618,70 @@ $('app-version').textContent = `${APP_VERSION}(${BUILD_DATE})`;
 $('changelog').innerHTML = CHANGELOG.map((c) =>
   `<div class="cl"><div class="cl-h">${c.version}<span>${c.date}</span></div><ul>${c.notes.map((n) => `<li>${n}</li>`).join('')}</ul></div>`).join('');
 
+// ---------- パーフェクト(ノーミスでクリア):花火 ----------
+const fw = { cv: $('fireworks'), ctx: null, parts: [], rockets: [], until: 0, raf: 0, last: 0 };
+function perfect() {
+  sfx.perfect();
+  const el = $('perfect');
+  el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
+  startFireworks(5.2);
+  setTimeout(() => {
+    el.classList.remove('show'); fw.cv.classList.add('fade'); showClearCard();
+    setTimeout(stopFireworks, 700);
+  }, 4600);
+}
+function startFireworks(sec) {
+  const cv = fw.cv, dpr = Math.min(2, window.devicePixelRatio || 1);
+  cv.width = innerWidth * dpr; cv.height = innerHeight * dpr;
+  fw.ctx = cv.getContext('2d'); fw.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  cv.classList.add('show');
+  fw.parts = []; fw.rockets = [];
+  fw.until = performance.now() + sec * 1000; fw.next = 0; fw.last = performance.now();
+  cancelAnimationFrame(fw.raf);
+  fw.raf = requestAnimationFrame(fwFrame);
+}
+function stopFireworks() { cancelAnimationFrame(fw.raf); fw.cv.classList.remove('show', 'fade'); $('perfect').classList.remove('show'); }
+const FW_COLORS = ['#ff3b5c', '#ffd43b', '#4dabf7', '#69db7c', '#f783ac', '#ffa94d', '#ffffff', '#b197fc'];
+function fwFrame(now) {
+  const dt = Math.min(0.05, (now - fw.last) / 1000); fw.last = now;
+  const W = innerWidth, H = innerHeight, x = fw.ctx;
+  // 打ち上げ
+  if (now < fw.until - 1500 && now >= fw.next) {
+    const n = 1 + (Math.random() < 0.45 ? 1 : 0);
+    for (let i = 0; i < n; i++) fw.rockets.push({ x: W * (0.12 + Math.random() * 0.76), y: H + 10, vy: -(H * (0.9 + Math.random() * 0.35)), ty: H * (0.12 + Math.random() * 0.38), c: FW_COLORS[(Math.random() * FW_COLORS.length) | 0] });
+    fw.next = now + 180 + Math.random() * 200;
+  }
+  x.globalCompositeOperation = 'destination-out';
+  x.fillStyle = 'rgba(0,0,0,0.22)'; x.fillRect(0, 0, W, H);
+  x.globalCompositeOperation = 'lighter';
+  for (const r of fw.rockets) {
+    r.y += r.vy * dt; r.vy *= 0.985;
+    x.fillStyle = '#fff3bf'; x.beginPath(); x.arc(r.x, r.y, 2.4, 0, 7); x.fill();
+    if (r.y <= r.ty) {
+      r.done = true; sfx.boom();
+      const big = Math.random() < 0.35, cnt = big ? 140 : 90, sp = (big ? 330 : 240) * (0.8 + Math.random() * 0.4);
+      const c2 = FW_COLORS[(Math.random() * FW_COLORS.length) | 0];
+      for (let i = 0; i < cnt; i++) {
+        const a = Math.random() * Math.PI * 2, v = sp * (0.35 + Math.random() * 0.65);
+        fw.parts.push({ x: r.x, y: r.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 1.3 + Math.random() * 0.9, age: 0, c: Math.random() < 0.7 ? r.c : c2, s: big ? 2.6 : 2.1 });
+      }
+    }
+  }
+  fw.rockets = fw.rockets.filter((r) => !r.done);
+  for (const p of fw.parts) {
+    p.age += dt; p.vx *= 0.975; p.vy = p.vy * 0.975 + 160 * dt;
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    const k = 1 - p.age / p.life;
+    if (k <= 0) continue;
+    x.globalAlpha = Math.min(1, k * 1.4) * (0.75 + Math.random() * 0.25);
+    x.fillStyle = p.c; x.beginPath(); x.arc(p.x, p.y, p.s * (0.6 + k * 0.6), 0, 7); x.fill();
+  }
+  x.globalAlpha = 1;
+  fw.parts = fw.parts.filter((p) => p.age < p.life);
+  if (now < fw.until || fw.parts.length || fw.rockets.length) fw.raf = requestAnimationFrame(fwFrame);
+  else fw.cv.classList.remove('show');
+}
+
 // ---------- 画面サイズ ----------
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
@@ -552,14 +702,15 @@ let last = performance.now();
 renderer.setAnimationLoop((now) => {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  controls.update();
+  if (!intro) controls.update();
+  stepIntro(dt);
   stepAnims(dt);
   renderer.render(scene, camera);
 });
 
 resize();
 fetch('./levels/boards.json', { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
-  .then((b) => { BOARDS = b; loadLevel(save.level); });
+  .then((b) => { BOARDS = b; loadLevel(save.level, { intro: true, ask: true }); });
 
 // ---------- オフライン対応 ----------
 // 手元の確認用サーバー(localhost)では古い版が残らないよう登録しない
@@ -575,4 +726,4 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
 }
 
 // 動作確認用
-window.__game = { loadLevel, get G() { return G; }, get occ() { return occ; }, onTapArrow, arrowObjs: () => arrowObjs, camera, world };
+window.__game = { perfect, saveProgress, get misses() { return misses; }, pivot, loadLevel, get G() { return G; }, get occ() { return occ; }, onTapArrow, arrowObjs: () => arrowObjs, camera, world };

@@ -41,12 +41,18 @@
 
   <footer id="bottom">
     <button id="btn-view" class="pill-btn">視点を戻す</button>
+    <button id="btn-save" class="pill-btn">保存</button>
     <button id="btn-restart" class="pill-btn">やり直す</button>
   </footer>
+
+  <div id="toast" role="status"></div>
+  <canvas id="fireworks" aria-hidden="true"></canvas>
+  <div id="perfect" aria-live="polite"><b>パーフェクト！</b><span>コングラチュレーションズ！</span></div>
 
   <!-- クリア -->
   <div id="ov-clear" class="overlay" role="dialog" aria-modal="true">
     <div class="card">
+      <div id="clear-perfect" class="perfect-tag" hidden>ノーミス パーフェクト</div>
       <h2 id="clear-level">クリア</h2>
       <p>すべての矢印を飛ばしました</p>
       <button id="btn-next" class="primary">次のレベルへ</button>
@@ -58,7 +64,18 @@
     <div class="card">
       <h2>ハートがなくなりました</h2>
       <p>同じ盤面でもう一度挑戦できます</p>
+      <button id="btn-retry-saved" class="primary" hidden>保存した所から</button>
       <button id="btn-retry" class="primary">もう一度</button>
+    </div>
+  </div>
+
+  <!-- 保存した続き -->
+  <div id="ov-resume" class="overlay" role="dialog" aria-modal="true">
+    <div class="card">
+      <h2>続きがあります</h2>
+      <p>このレベルを、保存した所から遊べます</p>
+      <button id="btn-resume" class="primary">続きから</button>
+      <button id="btn-fresh" class="secondary">最初から</button>
     </div>
   </div>
 
@@ -105,12 +122,15 @@
       <li>矢印をタップすると、矢印の向きへ線ごと進み、外へ飛んでいきます。</li>
       <li>進む先に別の矢印があると、ぶつかって戻ります。ハートが1つ減ります。</li>
       <li>すべての矢印を飛ばすとクリアです。</li>
-      <li>ドラッグで立体を回せます。2本指でつまむと拡大・縮小できます。</li>
+      <li>ドラッグで立体を回せます。2本指でつまむと拡大・縮小、2本指のまま動かすと位置をずらせます。「視点を戻す」で元に戻ります。</li>
       <li>矢印は、置かれている面の平面上をまっすぐ外へ飛び出します。</li>
       <li>青い角:矢印はここだけ角を回り込み、隣の面を進みます。</li>
       <li>数字の付いた線:凍っていて動きません。ほかの線を1本外すたびに数字が1つ減り、0になると動けます。凍っている間にタップしてもハートは減りません。</li>
       <li>オレンジの丸:飛ぶ道がその丸の矢印の向きに曲がります。</li>
       <li>面をまたぐ長い線は、外すと周りの線がまとめて動けるようになります。</li>
+      <li>ぶつかった矢印は赤くなり、飛んでいくまで赤のままです。赤い矢印をもう一度触ってぶつかっても、ハートは減りません。</li>
+      <li>「保存」で途中の状態を残せます。次にそのレベルを開くと、続きから遊べます。</li>
+      <li>一度もぶつけずにクリアすると、パーフェクトです。</li>
     </ul>
   </div></div>
 

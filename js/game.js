@@ -2,6 +2,8 @@
 // 立体は「小さな立方体(ボクセル)」の集まり。表面の1マス = ボクセルの露出した1面。
 // 方向番号: 0:+x 1:-x 2:+y 3:-y 4:+z 5:-z
 
+import { ART } from './shapes.js';
+
 export const DIRS = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
 export const neg = (i) => i ^ 1;
 const axisOf = (i) => i >> 1;
@@ -174,7 +176,7 @@ const PATTERNS = {
 // minLen〜maxLen:ふつうの線の長さ。spine:[本数, 最短, 最長] 背骨の線(面をまたぐ長い線。外すと周りが一気に開く)。
 // ice:数字の氷の数(数字の本数だけほかを外すと動ける)。turn:曲がり角マスの数(飛ぶ道がそこで曲がる)。
 // straight:線がまっすぐ伸びやすい度合い。blue:出っ張った角のうち青い角(面をまたいで回り込める)にする割合。
-export const MAX_LEVEL = 60;
+export const MAX_LEVEL = 90;
 const TIERS = [
   { name: '立方体',     shapes: ['cube:5', 'cube:5', 'cube:6'],      minLen: 4, maxLen: 9,  spine: [1, 12, 18], straight: 0.55, blue: 0.3,  ice: 0, turn: 0, lives: 2 },
   { name: '立方体',     shapes: ['cube:6', 'box:7,6,6', 'cube:7'],  minLen: 5, maxLen: 11, spine: [2, 14, 22], straight: 0.5,  blue: 0.35, ice: 1, turn: 0, lives: 2 },
@@ -205,8 +207,29 @@ const FINALS = {
   60: { name: '集大成', label: '神難関',   shape: 'frame',  u: 6, minLen: 10, maxLen: 24, spine: [10, 46, 60], straight: 0.3, blue: 0.6, ice: 10, turn: 12, lives: 6 },
 };
 
+// 61〜90:1レベルごとに違う立体(js/shapes.js)。だんだん大きく、線も長く、仕掛けも多くなる。
+// 70・80・90 は集大成。
+const ART_FINALS = { 70: '魔難関', 80: '天難関', 90: '最終難関' };
+function artConfig(L) {
+  const k = L - 61, a = ART[k], fin = ART_FINALS[L];
+  const t = {
+    name: a.name, label: fin || '', lives: 6, blue: Math.min(0.66, 0.6 + k * 0.002),
+    minLen: 6, maxLen: 24 + Math.floor(k / 5),
+    spine: [9 + Math.floor(k / 4) + (fin ? 2 : 0), 44 + Math.floor(k / 2), 60 + k],
+    straight: 0.3, ice: 10 + Math.floor(k / 3) + (fin ? 2 : 0), turn: 12 + Math.floor(k / 2.5) + (fin ? 2 : 0),
+  };
+  const tierIndex = fin ? L / 10 * 3 : 18 + Math.floor((k - Math.floor(k / 10)) / 3);
+  return {
+    level: L, tier: tierIndex + 1, boxes: a.boxes.map(([x, y, z, w, h, d]) => [x * a.u, y * a.u, z * a.u, w * a.u, h * a.u, d * a.u]),
+    blue: t.blue, lives: t.lives, label: t.label, final: !!fin,
+    maxLen: t.maxLen, minLen: t.minLen, shortLane: 0.85, straight: t.straight, spine: t.spine, ice: t.ice, turn: t.turn,
+    candidates: fin ? 6 : 4, reseeds: 0, seed: L * 104729 + 7, shapeName: a.name, artName: a.name,
+  };
+}
+
 export function levelConfig(level) {
   const L = Math.max(1, Math.min(MAX_LEVEL, level));
+  if (L > 60) return artConfig(L);
   let t, shape, tierIndex;
   if (FINALS[L]) { t = FINALS[L]; shape = t.shape; tierIndex = L / 10 * 3; }
   else {
@@ -329,7 +352,11 @@ function unlocks(g) {
 }
 
 // 候補をいくつも作り、いちばん難しい盤面を採用する(後の段ほど候補を多く)
+const TIMING = typeof process !== 'undefined' && process.env && process.env.GEN_TIMING;
+let tMark = 0;
+const tlog = (tag) => { if (!TIMING) return; const n = Date.now(); console.error(`  [${tag}] ${n - tMark}ms`); tMark = n; };
 export function generate(cfg) {
+  tMark = Date.now();
   const count = cfg.candidates || 4;
   const list = [];
   for (let i = 0; i < count; i++) {
@@ -338,19 +365,24 @@ export function generate(cfg) {
     if (e.depth < 0) continue;
     const score = e.depth + 30 * (1 - e.freeRatio) + 15 * e.fill + g.arrows.length * 0.02 - (cfg.biasWeight ?? 25) * (e.dirBias - 0.25);
     list.push({ g, score, e });
+    tlog('once+eval');
   }
   // 難しい順に、穴を埋めてみる。穴が残らなかった盤面を優先して採る
   list.sort((x, y) => y.score - x.score);
   let best = null, plugTries = 0, reseeds = 0;
   for (const c of list) {
     plugTries++;
+    if (TIMING) console.error('  holes before plug', countHoles(c.g));
     plugHoles(c.g);
     c.holes = countHoles(c.g);
+    if (TIMING) console.error('  holes after plug', c.holes, 'solves', solveCalls);
     if (!best || c.holes < best.holes) best = c;
     if (c.holes === 0) break;
+    tlog('plug');
   }
   // それでも穴が残るときは、別の種で作り直して穴なしを探す(最大6回)
-  for (let i = count; best.holes > 0 && i < count + 6; i++) {
+  // 大きな立体(61以降)は作り直しに時間がかかりすぎるので行わず、残った穴は曲がり角マスにする
+  for (let i = count; best.holes > 0 && i < count + (cfg.reseeds ?? 6); i++) {
     const g = generateOnce(cfg, cfg.seed + i * 7777);
     reseeds++;
     if (evaluate(g).depth < 0) continue;
@@ -358,11 +390,13 @@ export function generate(cfg) {
     const h = countHoles(g);
     if (h < best.holes) best = { g, holes: h };
   }
-  mergeShorts(best.g);
+  tlog('reseed');
+  mergeShorts(best.g); tlog('merge');
   if (cfg.turn && best.holes > 0) holesToTurns(best.g);
-  rebalance(best.g, mulberry32(cfg.seed ^ 0xbead));
+  tlog('h2t');
+  rebalance(best.g, mulberry32(cfg.seed ^ 0xbead)); tlog('rebalance');
   best.e = evaluate(best.g);
-  assignIce(best.g, cfg.ice || 0, mulberry32(cfg.seed ^ 0x51ce));
+  assignIce(best.g, cfg.ice || 0, mulberry32(cfg.seed ^ 0x51ce)); tlog('ice');
   best.g.stats = best.e;
   best.g.genInfo = { plugTries, reseeds, holes: best.holes };
   return best.g;
@@ -554,6 +588,12 @@ function holesToTurns(g) {
       if (solvable(g)) break;
       S.turn.delete(c);
     }
+    // どの向きにも外へ出られない奥まったマス:通る線が無ければ向きは何でもよいので、解ける向きを選ぶ
+    if (!S.turn.has(c)) for (const d of S.tangentDirs(S.cells[c].n)) {
+      S.turn.set(c, d);
+      if (solvable(g)) break;
+      S.turn.delete(c);
+    }
   }
 }
 
@@ -566,18 +606,35 @@ function countHoles(g) {
 }
 
 // 仕上げ:残った穴に、隣の線の尾か頭を伸ばす。伸ばすたびに全体を解いてみて、解けるときだけ残す。
+let solveCalls = 0;
 function solvable(g) {
+  solveCalls++;
   // 番号ではなく並び順で扱う(つなぎ替えの途中は番号が並び順とずれるため)
+  // 速くするため、ぶつかった矢印は「ぶつかった相手」が外れたときだけ調べ直す。
+  // 壁や自分の体で止まる矢印は、ほかが外れても道が変わらないので、その時点で解けない。
   const { S, arrows, edgesMark } = g;
+  const N = arrows.length;
   const occ = new Int32Array(S.cells.length).fill(-1);
   arrows.forEach((a, i) => a.cells.forEach((c) => (occ[c] = i)));
-  const left = new Set(arrows.keys());
-  while (left.size) {
-    const free = [...left].filter((i) => { const a = arrows[i]; return trace(S, a.cells[a.cells.length - 1], a.dir, edgesMark, occ, new Set(a.cells)).ok; });
-    if (!free.length) return false;
-    free.forEach((i) => { arrows[i].cells.forEach((c) => (occ[c] = -1)); left.delete(i); });
+  const waiters = new Array(N);
+  const done = new Uint8Array(N);
+  const queue = [];
+  for (let i = N - 1; i >= 0; i--) queue.push(i);
+  let removed = 0;
+  while (queue.length) {
+    const i = queue.pop();
+    if (done[i]) continue;
+    const a = arrows[i];
+    const tr = trace(S, a.cells[a.cells.length - 1], a.dir, edgesMark, occ, new Set(a.cells));
+    if (tr.ok) {
+      done[i] = 1; removed++;
+      a.cells.forEach((c) => (occ[c] = -1));
+      if (waiters[i]) { for (const w of waiters[i]) queue.push(w); waiters[i] = null; }
+    } else if (tr.blockedBy !== undefined) {
+      (waiters[tr.blockedBy] || (waiters[tr.blockedBy] = [])).push(i);
+    } else return false;
   }
-  return true;
+  return removed === N;
 }
 function plugHoles(g) {
   const { S, arrows, edgesMark } = g;
@@ -648,9 +705,12 @@ function plugHoles(g) {
     }
     return false;
   };
+  // 大きな立体では、解けるかの確認回数に上限を置く(残りの穴は曲がり角マスになる)
+  const limit = solveCalls + (g.cfg.plugBudget ?? Infinity);
   for (let pass = 0; pass < 4; pass++) {
     let any = false;
     for (let h = 0; h < N; h++) {
+      if (solveCalls > limit) break;
       if (owner[h] >= 0 || isTurn(h)) continue;
       if (tryFill(h) || tryShift(h)) any = true;
     }

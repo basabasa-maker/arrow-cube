@@ -76,7 +76,7 @@ body.wrong::after { animation: wrong 0.6s ease-out; }
 }
 .pill-btn {
   pointer-events: auto; border: none; background: rgba(255, 255, 255, 0.82); border-radius: 999px;
-  padding: 11px 18px; font-size: 15px; font-weight: 600; min-height: 44px;
+  padding: 11px 16px; font-size: 15px; font-weight: 600; min-height: 44px; white-space: nowrap;
   box-shadow: 0 2px 8px rgba(31, 42, 68, 0.08);
 }
 
@@ -180,3 +180,48 @@ ul.doc { padding-left: 34px; }
   .rank { font-size: 11px; padding: 2px 6px; }
   #hearts { font-size: 16px; padding: 4px 10px; letter-spacing: 1px; }
 }
+.rank-22 { background: linear-gradient(135deg, #2b0a3d, #c2255c 60%, #ff6b6b); box-shadow: 0 0 0 2px rgba(194, 37, 92, .35); }
+.rank-25 { background: linear-gradient(135deg, #1864ab, #4dabf7 50%, #f8f9fa); color: #0b2545; box-shadow: 0 0 0 2px rgba(77, 171, 247, .4); }
+.rank-28 { background: linear-gradient(135deg, #000, #f59f00 35%, #e03131 65%, #000); box-shadow: 0 0 0 2px rgba(245, 159, 0, .5), 0 0 12px rgba(245, 159, 0, .6); }
+
+/* 2つ目のボタン */
+.secondary {
+  border: 1px solid var(--line); background: #f6f7fb; color: var(--ink); border-radius: 14px; font-weight: 700;
+  font-size: 17px; padding: 13px 20px; width: 100%; min-height: 50px; margin-top: 10px;
+}
+.card .primary + .primary { margin-top: 10px; }
+
+/* 保存したときのお知らせ */
+#toast {
+  position: fixed; left: 50%; top: calc(var(--safe-t) + 110px); transform: translate(-50%, -10px);
+  background: rgba(31, 42, 68, 0.9); color: #fff; font-size: 14px; font-weight: 600;
+  padding: 10px 16px; border-radius: 12px; pointer-events: none; opacity: 0; transition: opacity .25s, transform .25s;
+  z-index: 20; max-width: 90vw; text-align: center;
+}
+#toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* パーフェクト:花火と大きな文字 */
+#fireworks { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 30; display: none; background: radial-gradient(ellipse at 50% 40%, rgba(20, 16, 60, .55), rgba(5, 8, 25, .8)); transition: opacity .6s; }
+#fireworks.fade { opacity: 0; }
+#fireworks.show { display: block; }
+#perfect {
+  position: fixed; left: 0; right: 0; top: 30%; z-index: 31; pointer-events: none; text-align: center;
+  display: none; flex-direction: column; align-items: center; gap: 6px; padding: 0 12px;
+}
+#perfect.show { display: flex; }
+#perfect b, #perfect span {
+  font-weight: 900; line-height: 1.1; white-space: nowrap;
+  background: linear-gradient(90deg, #ff3b5c, #ffd43b, #69db7c, #4dabf7, #b197fc, #ff3b5c);
+  background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 3px 0 #1f2a44) drop-shadow(0 0 14px rgba(255, 255, 255, .8));
+  animation: pop .7s cubic-bezier(.2, 1.6, .4, 1) both, shine 1.6s linear infinite;
+}
+#perfect b { font-size: clamp(30px, 12vw, 96px); }
+#perfect span { font-size: clamp(15px, 6vw, 48px); animation-delay: .25s, 0s; }
+@keyframes pop { 0% { transform: scale(.2) rotate(-8deg); opacity: 0; } 100% { transform: scale(1) rotate(0); opacity: 1; } }
+@keyframes shine { to { background-position: -200% 0; } }
+.perfect-tag {
+  display: inline-block; margin-bottom: 8px; padding: 4px 12px; border-radius: 999px; font-weight: 800; font-size: 14px; color: #fff;
+  background: linear-gradient(90deg, #ff3b5c, #f59f00, #7048e8);
+}
+.perfect-tag[hidden] { display: none; }

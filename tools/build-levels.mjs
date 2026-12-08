@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const outDir = join(root, 'levels');
-const partDir = join(outDir, 'parts');
+const partDir = process.env.PART_DIR || join(outDir, 'parts');
 
 export function verify(g) {
   const { S, arrows, edgesMark } = g;
@@ -40,10 +40,11 @@ async function buildOne(L) {
   const t0 = Date.now();
   // 事前に作るので、種を変えて盤面を何通りも作り、検査に通ったものから
   // 「面の向きの偏りが少なく、外す順が深い」ものを採る
-  const TRIES = +(process.env.TRIES || 6);
+  // 61以降は立体が大きく1回が重いので、試す数を減らす
+  const TRIES = +(process.env.TRIES || (L > 60 ? 2 : 6));
   let best = null;
   for (let j = 0; j < TRIES; j++) {
-    const cfg = { ...base, seed: base.seed + j * 1000003, candidates: base.final ? 16 : 10, rbBudget: 3000 };
+    const cfg = { ...base, seed: base.seed + j * 1000003, candidates: L > 60 ? base.candidates : base.final ? 16 : 10, rbBudget: 3000 };
     const g = generate(cfg);
     // 検査は書き出して読み直した盤面で行う(読み書きの食い違いも見つける)
     const data = encodeBoard(g);
@@ -51,7 +52,7 @@ async function buildOne(L) {
     const v = back ? verify(back) : { ok: false, why: '読み直し失敗' };
     const st = g.stats;
     const score = (v.ok ? 0 : -1000) + st.depth + 30 * (1 - st.freeRatio) - 40 * (v.big ? v.bad / v.big : 0);
-    const info = { L, try: j, arrows: g.arrows.length, depth: st.depth, free: +st.freeRatio.toFixed(3), ice: g.arrows.filter((a) => a.ice).length, ...v, score: +score.toFixed(1) };
+    const info = { L, try: j, arrows: g.arrows.length, depth: st.depth, free: +st.freeRatio.toFixed(3), ice: g.arrows.filter((a) => a.ice).length, turns: g.S.turn ? g.S.turn.size : 0, cells: g.S.cells.length, ...v, score: +score.toFixed(1) };
     if (!best || score > best.score) best = { score, info, data };
   }
   best.info.ms = Date.now() - t0;
