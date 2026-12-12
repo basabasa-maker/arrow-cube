@@ -1,10 +1,17 @@
 // バージョン管理:修正したら APP_VERSION を上げ、CHANGELOG の先頭に追記する。
 // 規則:不具合修正 = 3桁目(1.0.0→1.0.1)、機能追加 = 2桁目(1.0.1→1.1.0)、大きな作り直し = 1桁目。
 // 版を上げるときは sw.js の SW_BUILD も同じ番号にする(端末側の入れ替えのきっかけになる)。
-export const APP_VERSION = '1.6.2';
-export const BUILD_DATE = '2026-12-09';
+export const APP_VERSION = '1.6.3';
+export const BUILD_DATE = '2026-12-12';
 
 export const CHANGELOG = [
+  {
+    version: '1.6.3',
+    date: '2026-12-12',
+    notes: [
+      '機種変更で記録が戻った分を補い、レベル77から遊べるようにした',
+    ],
+  },
   {
     version: '1.6.2',
     date: '2026-12-09',

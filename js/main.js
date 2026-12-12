@@ -13,6 +13,7 @@ const persist = () => localStorage.setItem(STORE_KEY, JSON.stringify(save));
 if (!save.v15) { if (save.maxLevel >= 30) save.maxLevel = 31; save.v15 = true; persist(); }
 // 1.6.0 でレベル90まで増えた。以前はレベル60が上限で、60をクリアしても到達レベルが60のまま止まっていたので、61から遊べるようにする
 if (!save.v161) { if (save.maxLevel >= 60) { save.maxLevel = Math.max(save.maxLevel, 61); save.level = 61; } save.v161 = true; persist(); }
+if (!save.v163) { if (save.maxLevel >= 60 && save.maxLevel < 77) { save.maxLevel = 77; save.level = 77; } save.v163 = true; persist(); }
 // 事前に作っておいた盤面(levels/boards.json)。読めないときだけその場で作る
 let BOARDS = null;
 setSound(save.sound);
