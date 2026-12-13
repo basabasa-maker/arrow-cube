@@ -8,12 +8,79 @@ import { sfx, unlockAudio, setSound } from './audio.js';
 const STORE_KEY = 'arrowcube.save.v1';
 const save = Object.assign({ level: 1, maxLevel: 1, sound: true, seenGold: false, seenBlue: false },
   JSON.parse(localStorage.getItem(STORE_KEY) || '{}'));
-const persist = () => localStorage.setItem(STORE_KEY, JSON.stringify(save));
+// 端末間の同期:到達レベル・今のレベル・途中の保存が変わったら、時刻を付けて置き場へ送る
+const SYNC_URL = 'https://arrow-136-66-77-212.sslip.io/p/';
+const syncSig = () => JSON.stringify([save.level, save.maxLevel, save.progress ? save.progress.at : 0]);
+let lastSyncSig = syncSig();
+let syncTimer = 0;
+const persist = () => {
+  const sig = syncSig();
+  if (sig !== lastSyncSig) { lastSyncSig = sig; save.syncT = Date.now(); if (save.syncId) { clearTimeout(syncTimer); syncTimer = setTimeout(pushSync, 1500); } }
+  localStorage.setItem(STORE_KEY, JSON.stringify(save));
+};
 // 1.5.0 でレベル60まで増えた。以前はレベル30までで止まっていたので、30まで来ていた人は31から遊べるようにする
 if (!save.v15) { if (save.maxLevel >= 30) save.maxLevel = 31; save.v15 = true; persist(); }
 // 1.6.0 でレベル90まで増えた。以前はレベル60が上限で、60をクリアしても到達レベルが60のまま止まっていたので、61から遊べるようにする
 if (!save.v161) { if (save.maxLevel >= 60) { save.maxLevel = Math.max(save.maxLevel, 61); save.level = 61; } save.v161 = true; persist(); }
 if (!save.v163) { if (save.maxLevel >= 60 && save.maxLevel < 77) { save.maxLevel = 77; save.level = 77; } save.v163 = true; persist(); }
+// ---------- 端末間の同期 ----------
+let syncState = '';   // 設定画面に出す状態
+function syncPayload() { return { maxLevel: save.maxLevel, level: save.level, progress: save.progress || null, t: save.syncT || 0 }; }
+// 置き場の記録を取り込む。atStart のときは、今のレベルもほかの端末に合わせる
+function applyRemote(r, atStart) {
+  if (!r || !r.maxLevel) return false;
+  let levelChanged = false;
+  if (r.maxLevel > save.maxLevel) save.maxLevel = Math.min(MAX_LEVEL, r.maxLevel);
+  if ((r.t || 0) > (save.syncT || 0)) {
+    if (atStart && r.level !== save.level) { save.level = Math.max(1, Math.min(save.maxLevel, r.level)); levelChanged = true; }
+    if (r.progress) save.progress = r.progress; else delete save.progress;
+    save.syncT = r.t;
+  }
+  lastSyncSig = syncSig();
+  localStorage.setItem(STORE_KEY, JSON.stringify(save));
+  return levelChanged;
+}
+function syncDone() { const d = new Date(); syncState = `オン(${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')} にそろえた)`; showSyncState(); }
+function syncFail() { syncState = 'オン(電波がないので、つながったら送ります)'; showSyncState(); }
+function showSyncState() {
+  const el = document.getElementById('sync-status');
+  if (el) el.textContent = save.syncId ? (syncState || 'オン') : 'オフ';
+  const b = document.getElementById('btn-sync');
+  if (b) b.textContent = save.syncId ? '合言葉を変える' : '合言葉を設定';
+}
+async function pushSync(keepalive = false) {
+  clearTimeout(syncTimer);
+  if (!save.syncId) return;
+  try {
+    const r = await fetch(SYNC_URL + save.syncId, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(syncPayload()), keepalive });
+    if (!r.ok) throw new Error(r.status);
+    applyRemote(await r.json(), false);
+    syncDone();
+  } catch { syncFail(); }
+}
+// 取り込んでから、こちらの記録も送る(置き場では到達レベルは大きい方、ほかは新しい方が残る)
+async function pullSync(atStart, timeoutMs = 4000) {
+  if (!save.syncId) return false;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    const r = await fetch(SYNC_URL + save.syncId, { signal: ctl.signal, cache: 'no-store' });
+    if (!r.ok) throw new Error(r.status);
+    const changed = applyRemote(await r.json(), atStart);
+    pushSync();
+    return changed;
+  } catch { syncFail(); return false; } finally { clearTimeout(timer); }
+}
+async function syncIdFrom(pass) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('arrowcube:' + pass));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+document.addEventListener('visibilitychange', () => {
+  if (!save.syncId) return;
+  if (document.visibilityState === 'hidden') pushSync(true);
+  else pullSync(false).then(() => { const m = document.getElementById('max-level'); if (m) m.textContent = save.maxLevel; });
+});
+
 // 事前に作っておいた盤面(levels/boards.json)。読めないときだけその場で作る
 let BOARDS = null;
 setSound(save.sound);
@@ -575,12 +642,27 @@ function openSettings() {
   pickLevel = save.level;
   $('pick-level').textContent = pickLevel;
   $('max-level').textContent = save.maxLevel;
+  showSyncState();
   $('ov-settings').classList.add('show');
 }
 $('set-sound').addEventListener('change', (e) => { save.sound = e.target.checked; setSound(save.sound); persist(); });
 $('lv-minus').addEventListener('click', () => { pickLevel = Math.max(1, pickLevel - 1); $('pick-level').textContent = pickLevel; });
 $('lv-plus').addEventListener('click', () => { pickLevel = Math.min(save.maxLevel, pickLevel + 1); $('pick-level').textContent = pickLevel; });
 $('lv-go').addEventListener('click', () => { $('ov-settings').classList.remove('show'); loadLevel(pickLevel, { intro: true, ask: true }); });
+$('btn-sync').addEventListener('click', async () => {
+  const pass = prompt('ほかの端末と同じ合言葉を入れると、記録がそろいます(到達レベルは一番進んだ端末に合わせます)。空欄で「OK」を押すと同期をやめます。', '');
+  if (pass === null) return;
+  if (!pass.trim()) {
+    if (save.syncId && confirm('同期をやめます。この端末の記録は残ります。よろしいですか?')) { delete save.syncId; persist(); showSyncState(); }
+    return;
+  }
+  save.syncId = await syncIdFrom(pass.trim());
+  persist();
+  syncState = 'そろえています…'; showSyncState();
+  const changed = await pullSync(true);
+  $('max-level').textContent = save.maxLevel;
+  if (changed) { $('ov-settings').classList.remove('show'); loadLevel(save.level, { intro: true, ask: true }); toast(`ほかの端末に合わせて Level ${save.level} を開きました`); }
+});
 $('btn-reset-data').addEventListener('click', () => {
   if (!confirm('進行状況を消して、レベル1からやり直します。よろしいですか?')) return;
   localStorage.removeItem(STORE_KEY);
@@ -716,8 +798,11 @@ renderer.setAnimationLoop((now) => {
 });
 
 resize();
-fetch('./levels/boards.json', { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
-  .then((b) => { BOARDS = b; loadLevel(save.level, { intro: true, ask: true }); });
+// 盤面と、ほかの端末の記録を待ってから始める(記録は電波がなければ4秒であきらめる)
+Promise.all([
+  fetch('./levels/boards.json', { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+  pullSync(true),
+]).then(([b]) => { BOARDS = b; loadLevel(save.level, { intro: true, ask: true }); });
 
 // ---------- オフライン対応 ----------
 // 手元の確認用サーバー(localhost)では古い版が残らないよう登録しない

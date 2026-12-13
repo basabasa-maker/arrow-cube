@@ -1,10 +1,18 @@
 // バージョン管理:修正したら APP_VERSION を上げ、CHANGELOG の先頭に追記する。
 // 規則:不具合修正 = 3桁目(1.0.0→1.0.1)、機能追加 = 2桁目(1.0.1→1.1.0)、大きな作り直し = 1桁目。
 // 版を上げるときは sw.js の SW_BUILD も同じ番号にする(端末側の入れ替えのきっかけになる)。
-export const APP_VERSION = '1.6.3';
-export const BUILD_DATE = '2026-12-12';
+export const APP_VERSION = '1.7.0';
+export const BUILD_DATE = '2026-12-13';
 
 export const CHANGELOG = [
+  {
+    version: '1.7.0',
+    date: '2026-12-13',
+    notes: [
+      '端末間で記録をそろえる同期を追加(設定の「端末間で同期」で、どの端末にも同じ合言葉を入れる)',
+      '到達レベルは一番進んだ端末に合わせ、今のレベルと途中の保存は最後に遊んだ端末に合わせる',
+    ],
+  },
   {
     version: '1.6.3',
     date: '2026-12-12',
