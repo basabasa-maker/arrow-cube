@@ -70,13 +70,13 @@ body.wrong::after { animation: wrong 0.6s ease-out; }
 #hint.show { opacity: 1; }
 
 #bottom {
-  position: fixed; left: 0; right: 0; bottom: 0; display: flex; justify-content: center; gap: 12px;
+  position: fixed; left: 0; right: 0; bottom: 0; display: flex; justify-content: center; gap: 8px;
   padding: 0 calc(var(--safe-r) + 14px) calc(var(--safe-b) + 14px) calc(var(--safe-l) + 14px);
   pointer-events: none;
 }
 .pill-btn {
   pointer-events: auto; border: none; background: rgba(255, 255, 255, 0.82); border-radius: 999px;
-  padding: 11px 16px; font-size: 15px; font-weight: 600; min-height: 44px; white-space: nowrap;
+  padding: 11px 13px; font-size: 15px; font-weight: 600; min-height: 44px; white-space: nowrap;
   box-shadow: 0 2px 8px rgba(31, 42, 68, 0.08);
 }
 
@@ -225,3 +225,5 @@ ul.doc { padding-left: 34px; }
   background: linear-gradient(90deg, #ff3b5c, #f59f00, #7048e8);
 }
 .perfect-tag[hidden] { display: none; }
+
+.pill-btn:disabled { opacity: .45; }

@@ -41,8 +41,9 @@
 
   <footer id="bottom">
     <button id="btn-view" class="pill-btn">視点を戻す</button>
+    <button id="btn-undo" class="pill-btn" disabled>1手戻す</button>
     <button id="btn-save" class="pill-btn">保存</button>
-    <button id="btn-restart" class="pill-btn">やり直す</button>
+    <button id="btn-restart" class="pill-btn">最初から</button>
   </footer>
 
   <div id="toast" role="status"></div>
@@ -64,6 +65,7 @@
     <div class="card">
       <h2>ハートがなくなりました</h2>
       <p>同じ盤面でもう一度挑戦できます</p>
+      <button id="btn-fail-undo" class="primary" hidden>1手戻して続ける(ハートを1つ戻す)</button>
       <button id="btn-retry-saved" class="primary" hidden>保存した所から再開</button>
       <button id="btn-retry" class="primary">最初からやり直す</button>
     </div>
@@ -134,6 +136,9 @@
       <li>オレンジの丸:飛ぶ道がその丸の矢印の向きに曲がります。</li>
       <li>面をまたぐ長い線は、外すと周りの線がまとめて動けるようになります。</li>
       <li>ぶつかった矢印は赤くなり、飛んでいくまで赤のままです。赤い矢印をもう一度触ってぶつかっても、ハートは減りません。</li>
+      <li>矢印が小さく見えて押し分けられない所をタップすると、飛ばさずにその場所へ寄って拡大します。もう一度タップすると飛びます。</li>
+      <li>矢印のない所を押したとき、近くに矢印が2本以上あれば何も起きません(ハートは減りません)。</li>
+      <li>「1手戻す」で、直前の1手(飛ばした・ぶつけた)を取り消せます。ぶつけて減ったハートも戻ります。ハートが尽きた画面からも戻せます。</li>
       <li>「保存」で途中の状態を残せます。次にそのレベルを開くと、続きから遊べます。</li>
       <li>一度もぶつけずにクリアすると、パーフェクトです。</li>
     </ul>

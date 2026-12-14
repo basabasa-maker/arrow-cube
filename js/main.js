@@ -90,11 +90,13 @@ if (navigator.storage && navigator.storage.persist) navigator.storage.persist().
 const COLORS = {
   bg: 0xbccbe6, face: 0xf7f9fd, outline: 0xc3cde0,
   arrow: 0x1f3a8a, wrong: 0xe11d48, blue: 0x0ea5e9, gold: 0xf59e0b,
-  ice: 0x9db4d8, turn: 0xf08c00,
+  ice: 0x7393c9, turn: 0xf08c00,
 };
 const LIFT = 0.025;     // 矢印を面から浮かせる量
-const WIDTH = 0.22;     // 線の太さ(1マス=1)
-const HEAD_W = 0.5, HEAD_L = 0.34;
+const WIDTH = 0.28;     // 線の太さ(1マス=1)
+const HEAD_W = 0.7, HEAD_L = 0.46;   // 矢じりは線より目立たせ、向きをひと目で分かるようにする
+// タップ:画面上の1マスがこれより小さい所では、飛ばさずに寄って拡大する(指で押し分けられないため)
+const MIN_CELL_PX = 15, ZOOM_CELL_PX = 22;
 
 // ---------- three.js の準備 ----------
 const canvas = document.getElementById('c');
@@ -102,6 +104,8 @@ const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 3));
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(COLORS.bg);
+// 奥の面ほど背景色に溶かし、手前の矢印と見分けやすくする(毎フレーム距離に合わせて更新)
+scene.fog = new THREE.Fog(COLORS.bg, 10, 100);
 const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 500);
 scene.add(camera);
 scene.add(new THREE.AmbientLight(0xffffff, 1.6));
@@ -361,7 +365,7 @@ function loadLevel(level, opts = {}) {
   world.position.set(-S.size[0] / 2, -S.size[1] / 2, -S.size[2] / 2);
 
   hearts = cfg.lives; remaining = G.arrows.length; busyEnd = false;
-  misses = 0; removedOrder = [];
+  misses = 0; removedOrder = []; setUndo(null); zoomAnim = null;
   fitRadius = 0.5 * Math.hypot(...S.size);
   resetView();
   hideOverlays();
@@ -464,17 +468,89 @@ function pickArrow(clientX, clientY) {
   const p = [Math.floor(local.x - nv[0] * 0.5), Math.floor(local.y - nv[1] * 0.5), Math.floor(local.z - nv[2] * 0.5)];
   const id = S.cellId(p, ni);
   if (id < 0) return null;
-  if (occ[id] >= 0) return arrowObjs[occ[id]];
-  // 線が細いので、隣のマスも候補にする(タップ位置に近い方)
-  let best = null, bd = Infinity;
+  const cellPx = cellPixels(local, ni);
+  if (occ[id] >= 0) return { o: arrowObjs[occ[id]], point: hit.point, cellPx };
+  // 矢印のないマスを押したとき:隣に矢印が1本だけなら、それを押したことにする。
+  // 2本以上あるとどちらか決められないので、何もしない(押し間違いでハートを減らさない)
+  const near = new Set();
   for (const d of S.tangentDirs(ni)) {
     const s = S.step(p, ni, d);
     const nid = S.cellId(s.p, s.n);
-    if (nid < 0 || occ[nid] < 0) continue;
-    const dist = cellCenter(S.cells[nid]).distanceTo(local);
-    if (dist < bd) { bd = dist; best = arrowObjs[occ[nid]]; }
+    if (nid < 0 || occ[nid] < 0 || s.n !== ni) continue;   // 角の向こう(別の面)の矢印は拾わない
+    if (cellCenter(S.cells[nid]).distanceTo(local) < 1.1) near.add(occ[nid]);
   }
-  return bd < 1.1 ? best : null;
+  return { o: near.size === 1 ? arrowObjs[[...near][0]] : null, point: hit.point, cellPx, empty: true };
+}
+// 押した所の1マスが画面で何ピクセルに見えるか(斜めから見て潰れている向きの方で測る)
+function cellPixels(local, ni) {
+  const a = ni >> 1;
+  const r = canvas.getBoundingClientRect();
+  const toPx = (v) => { const w = world.localToWorld(v.clone()).project(camera); return new THREE.Vector2((w.x + 1) * r.width / 2, (1 - w.y) * r.height / 2); };
+  const p0 = toPx(local);
+  let min = Infinity;
+  for (const k of [(a + 1) % 3, (a + 2) % 3]) {
+    const t = local.clone(); t.setComponent(k, t.getComponent(k) + 1);
+    min = Math.min(min, toPx(t).distanceTo(p0));
+  }
+  return min;
+}
+// 押した所へ寄って拡大する(見ている向きはそのまま)
+let zoomAnim = null;
+function zoomTo(point, cellPx) {
+  const dirV = camera.position.clone().sub(controls.target).normalize();
+  const d0 = camera.position.distanceTo(point);
+  const d1 = Math.max(3, d0 * Math.max(0.3, cellPx / ZOOM_CELL_PX));   // 一度に寄りすぎない
+  zoomAnim = {
+    t: 0, dur: 0.45,
+    fromT: controls.target.clone(), toT: point.clone(),
+    fromP: camera.position.clone(), toP: point.clone().addScaledVector(dirV, d1),
+  };
+}
+function stepZoom(dt) {
+  if (!zoomAnim) return;
+  zoomAnim.t = Math.min(zoomAnim.dur, zoomAnim.t + dt);
+  const k = zoomAnim.t / zoomAnim.dur, e = 1 - (1 - k) * (1 - k);
+  controls.target.lerpVectors(zoomAnim.fromT, zoomAnim.toT, e);
+  camera.position.lerpVectors(zoomAnim.fromP, zoomAnim.toP, e);
+  if (k >= 1) zoomAnim = null;
+}
+function onTap(x, y) {
+  const pk = pickArrow(x, y);
+  if (!pk) return;
+  if (pk.cellPx < MIN_CELL_PX) {
+    zoomTo(pk.point, pk.cellPx);
+    toast('寄りました。もう一度タップで飛ばします');
+    return;
+  }
+  onTapArrow(pk.o);
+}
+
+// ---------- 1手戻す ----------
+// 直前の1手(飛ばした / ぶつけてハートが減った)だけを取り消す
+let lastAction = null;
+function setUndo(a) { lastAction = a; const b = $('btn-undo'); if (b) b.disabled = !a; }
+function undo() {
+  const act = lastAction;
+  if (!act) return;
+  const o = arrowObjs[act.id];
+  if (act.type === 'fly') {
+    if (busyEnd) return;   // 最後の1本を飛ばした後(クリア)は戻さない
+    for (const an of anims) if (an.o === o) anims.delete(an);
+    o.gone = false; o.moving = false;
+    o.a.cells.forEach((c) => (occ[c] = o.a.id));
+    o.mat.opacity = 1;
+    ribbonGeometry(buildPath(G.S, o.a.cells), 0, o.len, o.geo);
+    world.add(o.mesh);
+    remaining++; removedCount--; removedOrder.pop();
+  } else {
+    hearts = Math.min(levelConfig(save.level).lives, hearts + 1); misses = Math.max(0, misses - 1);
+    o.wrong = false;
+    if (busyEnd) { busyEnd = false; $('ov-fail').classList.remove('show'); }
+  }
+  arrowObjs.forEach((x) => { if (!x.gone) setIce(x); });
+  setUndo(null);
+  updateHud();
+  toast('1手戻しました');
 }
 
 function onTapArrow(o) {
@@ -497,6 +573,7 @@ function onTapArrow(o) {
     a.cells.forEach((c) => (occ[c] = -1));
     o.gone = true; o.moving = true;
     remaining--; removedCount++; removedOrder.push(a.id);
+    setUndo({ type: 'fly', id: a.id });
     arrowObjs.forEach((x) => { if (!x.gone && x.frozen) setIce(x); });
     sfx.fly();
     updateHud();
@@ -508,7 +585,7 @@ function onTapArrow(o) {
     o.moving = true;
     sfx.bonk();
     const first = !o.wrong;
-    if (first) { hearts--; misses++; flashWrong(); }
+    if (first) { hearts--; misses++; flashWrong(); setUndo({ type: 'miss', id: a.id }); }
     o.wrong = true;
     updateHud();
     const stopAt = path.cellArc[path.cellArc.length - 1] - o.len + 0.38;
@@ -545,6 +622,7 @@ let down = null, activePointers = 0;
 canvas.addEventListener('pointerdown', (e) => {
   unlockAudio();
   stopIntro();
+  zoomAnim = null;
   activePointers++;
   down = activePointers === 1 ? { x: e.clientX, y: e.clientY, t: performance.now() } : null;
 });
@@ -554,7 +632,7 @@ window.addEventListener('pointerup', (e) => {
   const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
   const dt = performance.now() - down.t;
   down = null;
-  if (moved < 10 && dt < 450 && e.target === canvas) onTapArrow(pickArrow(e.clientX, e.clientY));
+  if (moved < 10 && dt < 450 && e.target === canvas) onTap(e.clientX, e.clientY);
 });
 window.addEventListener('pointercancel', () => { activePointers = Math.max(0, activePointers - 1); down = null; });
 document.addEventListener('gesturestart', (e) => e.preventDefault());
@@ -594,12 +672,18 @@ function showClearCard() {
   $('ov-clear').classList.add('show');
 }
 function onFail() {
+  if (hearts > 0) { busyEnd = false; return; }   // 待つ間に「1手戻す」が押された
   sfx.fail();
   // 保存があるときは「保存した所から再開」を大きく先頭に、「最初から」は控えめにして押し間違えを防ぐ
   const p = savedProgress(save.level);
   $('btn-retry-saved').hidden = !p;
   if (p) $('btn-retry-saved').textContent = `保存した所から再開(残り${G.arrows.length - p.removed.length}本)`;
   $('btn-retry').className = p ? 'secondary' : 'primary';
+  // 最後にぶつけた1手を取り消して、そのまま続けられる
+  const canUndo = lastAction && lastAction.type === 'miss';
+  $('btn-fail-undo').hidden = !canUndo;
+  if (canUndo) { $('btn-retry-saved').className = 'secondary'; $('btn-retry').className = 'secondary'; }
+  else $('btn-retry-saved').className = 'primary';
   $('ov-fail').classList.add('show');
 }
 
@@ -627,8 +711,13 @@ function showLevelHint(cfg) {
 $('btn-next').addEventListener('click', () => { stopFireworks(); loadLevel(save.level >= MAX_LEVEL ? 1 : save.level + 1, { intro: true, ask: true }); });
 $('btn-retry').addEventListener('click', () => loadLevel(save.level));
 $('btn-retry-saved').addEventListener('click', () => loadLevel(save.level, { resume: true }));
-$('btn-restart').addEventListener('click', () => loadLevel(save.level));
+$('btn-restart').addEventListener('click', () => {
+  if (removedCount > 0 && !confirm('このレベルを最初からやり直します。よろしいですか?')) return;
+  loadLevel(save.level);
+});
 $('btn-save').addEventListener('click', saveProgress);
+$('btn-undo').addEventListener('click', undo);
+$('btn-fail-undo').addEventListener('click', undo);
 $('btn-resume').addEventListener('click', () => loadLevel(save.level, { resume: true }));
 $('btn-fresh').addEventListener('click', () => { $('ov-resume').classList.remove('show'); startIntro(); });
 $('btn-view').addEventListener('click', resetView);
@@ -772,13 +861,15 @@ function fwFrame(now) {
 }
 
 // ---------- 画面サイズ ----------
+let lastW = 0;
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
+  const widthChanged = w !== lastW; lastW = w;
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   controls.handleResize();
-  if (G) {
+  if (G && widthChanged) {
     const d = camera.position.length();
     const want = fitDistance();
     if (Math.abs(d - want) / want > 0.02) camera.position.setLength(want);
@@ -791,8 +882,12 @@ let last = performance.now();
 renderer.setAnimationLoop((now) => {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
+  stepZoom(dt);
   if (!intro) controls.update();
   stepIntro(dt);
+  const cd = camera.position.length();
+  scene.fog.near = Math.max(0.1, cd - fitRadius * 0.15);
+  scene.fog.far = cd + fitRadius * 2.4;
   stepAnims(dt);
   renderer.render(scene, camera);
 });
