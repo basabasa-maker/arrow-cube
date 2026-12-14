@@ -213,7 +213,7 @@ const ART_FINALS = { 70: '魔難関', 80: '天難関', 90: '最終難関' };
 function artConfig(L) {
   const k = L - 61, a = ART[k], fin = ART_FINALS[L];
   const t = {
-    name: a.name, label: fin || '', lives: 6, blue: Math.min(0.66, 0.6 + k * 0.002),
+    name: a.name, label: fin || '', lives: 6, blue: a.blue ?? Math.min(0.66, 0.6 + k * 0.002),
     minLen: 6, maxLen: 24 + Math.floor(k / 5),
     spine: [9 + Math.floor(k / 4) + (fin ? 2 : 0), 44 + Math.floor(k / 2), 60 + k],
     straight: 0.3, ice: 10 + Math.floor(k / 3) + (fin ? 2 : 0), turn: 12 + Math.floor(k / 2.5) + (fin ? 2 : 0),

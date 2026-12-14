@@ -6,6 +6,7 @@ import { writeFileSync, readFileSync, existsSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { spawn } from 'node:child_process';
+import { hiddenCount } from './visibility.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const outDir = join(root, 'levels');
@@ -30,9 +31,13 @@ export function verify(g) {
     const id = free[0];
     arrows[id].cells.forEach((c) => (occ[c] = -1)); left.delete(id); removed++; depth++;
   }
+  // 外から見えないマスがある盤面は出さない(推理できず運任せになるため)。
+  // 74〜80の一部は小さな見えにくい所が残るが、遊び終えた面なので作り直していない。81以降は0が条件。
+  const hidden = hiddenCount(S);
+  if (hidden && g.cfg && g.cfg.level >= 81) return { ok: false, why: `見えないマス${hidden}`, hidden };
   let big = 0, bad = 0;
   for (const v of faceDirCounts(g).values()) { const t = v.reduce((x, y) => x + y, 0); if (t < 8) continue; big++; if (Math.max(...v) / t > 0.4) bad++; }
-  return { ok: holes === 0, why: holes ? `空白${holes}` : '', holes, big, bad };
+  return { ok: holes === 0, why: holes ? `空白${holes}` : '', holes, hidden, big, bad };
 }
 
 async function buildOne(L) {
@@ -64,8 +69,10 @@ async function buildOne(L) {
 const arg = process.argv.slice(2);
 if (arg[0] === '--one') await buildOne(+arg[1]);
 else {
-  const from = +(arg[0] || 1), to = +(arg[1] || MAX_LEVEL), par = +(arg[2] || 6);
-  const todo = []; for (let L = to; L >= from; L--) todo.push(L);   // 重い後半から始める
+  // 使い方2: node tools/build-levels.mjs --list 83,86,90 [並列数] … 指定したレベルだけ作り直す
+  const list = arg[0] === '--list' ? arg[1].split(',').map(Number) : null;
+  const from = +(arg[0] || 1), to = +(arg[1] || MAX_LEVEL), par = +((list ? arg[2] : arg[2]) || 6);
+  const todo = []; if (list) todo.push(...list.sort((x, y) => y - x)); else for (let L = to; L >= from; L--) todo.push(L);   // 重い後半から始める
   const run = () => new Promise((res) => {
     const L = todo.shift(); if (L === undefined) return res();
     const p = spawn(process.execPath, [fileURLToPath(import.meta.url), '--one', String(L)], { stdio: 'inherit' });

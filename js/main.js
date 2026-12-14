@@ -347,6 +347,8 @@ function clearWorld() {
 
 // opts.intro:立体をゆっくり回して見せる / opts.ask:保存した続きがあれば聞く / opts.resume:保存した続きから始める
 function loadLevel(level, opts = {}) {
+  if (down && down.timer) clearTimeout(down.timer);
+  preview = null;   // 長押しの道は盤面と一緒に消える
   level = Math.max(1, Math.min(MAX_LEVEL, level));
   clearWorld();
   save.level = level; persist();
@@ -617,24 +619,77 @@ function stepAnims(dt) {
   }
 }
 
-// タップと回転の区別
+// ---------- 長押しで飛ぶ道を見る ----------
+// 押さえている間だけ、その矢印が飛ぶ道を線で見せる。立体の裏へ回る所も透かして描く。
+// 抜けられるなら緑、ぶつかるなら赤い道と、ぶつかる相手を黄色で示す。ハートは減らない。
+const PREVIEW = { ok: 0x16a34a, ng: 0xe11d48, blocker: 0xf59e0b };
+let preview = null;
+function showPreview(x, y) {
+  if (!G || busyEnd) return false;
+  const pk = pickArrow(x, y);
+  if (!pk || pk.o.gone || pk.o.moving) return false;
+  const o = pk.o, S = G.S, a = o.a;
+  if (o.frozen) { toast(`凍っています。あと${a.ice - removedCount}本ほかを外すと動けます`); return true; }
+  const head = a.cells[a.cells.length - 1];
+  const tr = trace(S, head, a.dir, G.edgesMark, occ, new Set(a.cells));
+  const cells = [head, ...tr.steps.map((st) => st.id)];
+  if (tr.blockedAt !== undefined) cells.push(tr.blockedAt);
+  const path = buildPath(S, cells);
+  let end = path.total;
+  if (tr.ok) { tr.endCell = cells[cells.length - 1]; appendFlight(S, path, tr); end = path.total - 60 + 2.5; }
+  const geo = new THREE.BufferGeometry();
+  const mat = new THREE.MeshBasicMaterial({ color: tr.ok ? PREVIEW.ok : PREVIEW.ng, side: THREE.DoubleSide, transparent: true, opacity: 0.9, depthTest: false });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.renderOrder = 10;
+  if (end > 0.01) { ribbonGeometry(path, 0, end, geo); world.add(mesh); }
+  const blocker = tr.blockedBy !== undefined ? arrowObjs[tr.blockedBy] : null;
+  if (blocker) blocker.mat.color.setHex(PREVIEW.blocker);
+  preview = { mesh, geo, mat, blocker };
+  toast(tr.ok ? '飛ばせます(緑の道)' : blocker ? '黄色の矢印にぶつかります' : '壁に当たって出られません');
+  return true;
+}
+function hidePreview() {
+  if (!preview) return;
+  world.remove(preview.mesh); preview.geo.dispose(); preview.mat.dispose();
+  if (preview.blocker && !preview.blocker.gone) preview.blocker.mat.color.setHex(baseColor(preview.blocker));
+  preview = null;
+}
+
+// タップと回転と長押しの区別
 let down = null, activePointers = 0;
+const LONG_MS = 420;
 canvas.addEventListener('pointerdown', (e) => {
   unlockAudio();
   stopIntro();
   zoomAnim = null;
   activePointers++;
-  down = activePointers === 1 ? { x: e.clientX, y: e.clientY, t: performance.now() } : null;
+  if (down && down.timer) clearTimeout(down.timer);
+  down = activePointers === 1 ? { x: e.clientX, y: e.clientY, t: performance.now(), long: false } : null;
+  if (down) {
+    const d = down;
+    d.timer = setTimeout(() => { d.timer = null; if (down === d && activePointers === 1) d.long = showPreview(d.x, d.y); }, LONG_MS);
+  }
+});
+window.addEventListener('pointermove', (e) => {
+  if (!down || down.long || !down.timer) return;
+  if (Math.hypot(e.clientX - down.x, e.clientY - down.y) >= 10) { clearTimeout(down.timer); down.timer = null; }
 });
 window.addEventListener('pointerup', (e) => {
   activePointers = Math.max(0, activePointers - 1);
   if (!down) return;
+  if (down.timer) clearTimeout(down.timer);
+  const wasLong = down.long;
   const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
   const dt = performance.now() - down.t;
   down = null;
-  if (moved < 10 && dt < 450 && e.target === canvas) onTap(e.clientX, e.clientY);
+  if (wasLong) { hidePreview(); return; }
+  if (moved < 10 && dt < LONG_MS && e.target === canvas) onTap(e.clientX, e.clientY);
 });
-window.addEventListener('pointercancel', () => { activePointers = Math.max(0, activePointers - 1); down = null; });
+window.addEventListener('pointercancel', () => {
+  activePointers = Math.max(0, activePointers - 1);
+  if (down && down.timer) clearTimeout(down.timer);
+  down = null; hidePreview();
+});
 document.addEventListener('gesturestart', (e) => e.preventDefault());
 
 // ---------- 画面(HUD・ダイアログ) ----------
