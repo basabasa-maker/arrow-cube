@@ -106,6 +106,16 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(COLORS.bg);
 // 奥の面ほど背景色に溶かし、手前の矢印と見分けやすくする(毎フレーム距離に合わせて更新)
 scene.fog = new THREE.Fog(COLORS.bg, 10, 100);
+// 背景の色(設定で白と水色を切り替える)。白い背景では面も白いので、輪郭線を濃くして形を見せる
+const BG = { white: { bg: 0xffffff, outline: 0x8593ad }, blue: { bg: 0xbccbe6, outline: 0xc3cde0 } };
+const outlineMat = new THREE.LineBasicMaterial({ color: COLORS.outline });
+function applyBg() {
+  const key = save.bg === 'blue' ? 'blue' : 'white', t = BG[key];
+  scene.background.setHex(t.bg); scene.fog.color.setHex(t.bg); outlineMat.color.setHex(t.outline);
+  document.documentElement.classList.toggle('bg-blue', key === 'blue');
+  document.querySelector('meta[name="theme-color"]').content = '#' + t.bg.toString(16).padStart(6, '0');
+}
+applyBg();
 const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 500);
 scene.add(camera);
 scene.add(new THREE.AmbientLight(0xffffff, 1.6));
@@ -167,8 +177,7 @@ function buildSurfaceMesh(S) {
   const m = new THREE.Mesh(g, new THREE.MeshLambertMaterial({
     color: COLORS.face, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
   }));
-  const edges = new THREE.LineSegments(new THREE.EdgesGeometry(g, 1),
-    new THREE.LineBasicMaterial({ color: COLORS.outline }));
+  const edges = new THREE.LineSegments(new THREE.EdgesGeometry(g, 1), outlineMat);
   return { mesh: m, edges };
 }
 
@@ -783,6 +792,7 @@ $('btn-close-settings').addEventListener('click', () => $('ov-settings').classLi
 let pickLevel = 1;
 function openSettings() {
   $('set-sound').checked = save.sound;
+  $('set-bg').checked = save.bg !== 'blue';
   pickLevel = save.level;
   $('pick-level').textContent = pickLevel;
   $('max-level').textContent = save.maxLevel;
@@ -790,6 +800,7 @@ function openSettings() {
   $('ov-settings').classList.add('show');
 }
 $('set-sound').addEventListener('change', (e) => { save.sound = e.target.checked; setSound(save.sound); persist(); });
+$('set-bg').addEventListener('change', (e) => { save.bg = e.target.checked ? 'white' : 'blue'; applyBg(); persist(); });
 $('lv-minus').addEventListener('click', () => { pickLevel = Math.max(1, pickLevel - 1); $('pick-level').textContent = pickLevel; });
 $('lv-plus').addEventListener('click', () => { pickLevel = Math.min(save.maxLevel, pickLevel + 1); $('pick-level').textContent = pickLevel; });
 $('lv-go').addEventListener('click', () => { $('ov-settings').classList.remove('show'); loadLevel(pickLevel, { intro: true, ask: true }); });

@@ -1,5 +1,6 @@
 :root {
-  --bg: #bccbe6;
+  --bg: #ffffff;
+  --chip-line: #d5dce9;   /* 白い背景でボタンや札の形が分かるようにする枠 */
   --ink: #1f2a44;
   --navy: #1f3a8a;
   --card: #ffffff;
@@ -11,6 +12,8 @@
   --safe-l: env(safe-area-inset-left, 0px);
   --safe-r: env(safe-area-inset-right, 0px);
 }
+:root.bg-blue { --bg: #bccbe6; --chip-line: transparent; }
+.pill, .icon-btn, .pill-btn, .legend span { outline: 1px solid var(--chip-line); outline-offset: -1px; }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body {
   margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--ink);
