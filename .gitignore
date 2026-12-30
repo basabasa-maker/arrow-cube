@@ -1,5 +1,4 @@
 .claude/
 **/.claude/
 .DS_Store
-icons/src/
-levels/parts/
+levels/parts/*.try*.json

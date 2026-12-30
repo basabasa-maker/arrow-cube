@@ -1,0 +1,13 @@
+[Unit]
+Description=Arrow cube save sync
+After=network.target
+
+[Service]
+User=USERNAME
+WorkingDirectory=/home/USERNAME/arrow-sync
+ExecStart=/usr/bin/node /home/USERNAME/arrow-sync/server.mjs
+Restart=always
+MemoryMax=80M
+
+[Install]
+WantedBy=multi-user.target
