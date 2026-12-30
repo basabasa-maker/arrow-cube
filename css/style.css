@@ -198,6 +198,7 @@ ul.doc { padding-left: 34px; }
 }
 .rank-22 { background: linear-gradient(135deg, #2b0a3d, #c2255c 60%, #ff6b6b); box-shadow: 0 0 0 2px rgba(194, 37, 92, .35); }
 .rank-25 { background: linear-gradient(135deg, #1864ab, #4dabf7 50%, #f8f9fa); color: #0b2545; box-shadow: 0 0 0 2px rgba(77, 171, 247, .4); }
+.rank-31 { background: linear-gradient(120deg, #e03131, #f59f00 30%, #fff3bf 50%, #f59f00 70%, #e03131); color: #4a0d0d; box-shadow: 0 0 0 2px rgba(224, 49, 49, .5), 0 0 14px rgba(245, 159, 0, .75); }
 .rank-28 { background: linear-gradient(135deg, #000, #f59f00 35%, #e03131 65%, #000); box-shadow: 0 0 0 2px rgba(245, 159, 0, .5), 0 0 12px rgba(245, 159, 0, .6); }
 
 /* 2つ目のボタン */

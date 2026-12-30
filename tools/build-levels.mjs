@@ -2,7 +2,7 @@
 // 使い方: node tools/build-levels.mjs [開始レベル] [終了レベル]   … 1レベルずつ別の処理で並べて作る
 // 各盤面は書き出す前に検査する:全部外せるか(数字の氷も含めて)、空白が無いか、面の向きの偏り。
 import { levelConfig, generate, encodeBoard, decodeBoard, trace, faceDirCounts, MAX_LEVEL } from '../js/game.js';
-import { writeFileSync, readFileSync, existsSync, mkdirSync } from 'node:fs';
+import { writeFileSync, readFileSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { spawn } from 'node:child_process';
@@ -40,7 +40,8 @@ export function verify(g) {
   return { ok: holes === 0, why: holes ? `空白${holes}` : '', holes, hidden, big, bad };
 }
 
-async function buildOne(L) {
+// only を渡すと、その番号の候補だけを作って L<番号>.try<only>.json に書く(大きい面を候補ごとに並べて作るため)
+async function buildOne(L, only = null) {
   const base = levelConfig(L);
   const t0 = Date.now();
   // 事前に作るので、種を変えて盤面を何通りも作り、検査に通ったものから
@@ -48,7 +49,7 @@ async function buildOne(L) {
   // 61以降は立体が大きく1回が重いので、試す数を減らす
   const TRIES = +(process.env.TRIES || (L > 60 ? 2 : 6));
   let best = null;
-  for (let j = 0; j < TRIES; j++) {
+  for (let j = only ?? 0; j < (only === null ? TRIES : only + 1); j++) {
     const cfg = { ...base, seed: base.seed + j * 1000003, candidates: L > 60 ? base.candidates : base.final ? 16 : 10, rbBudget: 3000 };
     const g = generate(cfg);
     // 検査は書き出して読み直した盤面で行う(読み書きの食い違いも見つける)
@@ -62,23 +63,33 @@ async function buildOne(L) {
   }
   best.info.ms = Date.now() - t0;
   mkdirSync(partDir, { recursive: true });
-  writeFileSync(join(partDir, `L${L}.json`), JSON.stringify({ info: best.info, data: best.data }));
+  writeFileSync(join(partDir, only === null ? `L${L}.json` : `L${L}.try${only}.json`), JSON.stringify({ info: best.info, data: best.data }));
   console.log(JSON.stringify(best.info));
 }
 
 const arg = process.argv.slice(2);
-if (arg[0] === '--one') await buildOne(+arg[1]);
+if (arg[0] === '--one') await buildOne(+arg[1], arg[2] === undefined ? null : +arg[2]);
 else {
   // 使い方2: node tools/build-levels.mjs --list 83,86,90 [並列数] … 指定したレベルだけ作り直す
   const list = arg[0] === '--list' ? arg[1].split(',').map(Number) : null;
   const from = +(arg[0] || 1), to = +(arg[1] || MAX_LEVEL), par = +((list ? arg[2] : arg[2]) || 6);
   const todo = []; if (list) todo.push(...list.sort((x, y) => y - x)); else for (let L = to; L >= from; L--) todo.push(L);   // 重い後半から始める
+  // 61以降は候補ごとに別の処理へ分けて並べ、最後に点の高い方を採る
+  const tries = +(process.env.TRIES || 2), split = todo.filter((L) => L > 60);
+  const jobs = todo.flatMap((L) => (L > 60 ? Array.from({ length: tries }, (_, j) => [L, j]) : [[L]]));
   const run = () => new Promise((res) => {
-    const L = todo.shift(); if (L === undefined) return res();
-    const p = spawn(process.execPath, [fileURLToPath(import.meta.url), '--one', String(L)], { stdio: 'inherit' });
+    const job = jobs.shift(); if (!job) return res();
+    const p = spawn(process.execPath, [fileURLToPath(import.meta.url), '--one', ...job.map(String)], { stdio: 'inherit' });
     p.on('exit', () => run().then(res));
   });
   await Promise.all(Array.from({ length: par }, run));
+  for (const L of split) {
+    const fs = Array.from({ length: tries }, (_, j) => join(partDir, `L${L}.try${j}.json`)).filter(existsSync);
+    if (!fs.length) continue;
+    const best = fs.map((f) => JSON.parse(readFileSync(f, 'utf8'))).sort((a, b) => b.info.score - a.info.score)[0];
+    writeFileSync(join(partDir, `L${L}.json`), JSON.stringify(best));
+    fs.forEach((f) => rmSync(f));
+  }
   // まとめる
   const boards = {}; const report = [];
   for (let L = 1; L <= MAX_LEVEL; L++) {

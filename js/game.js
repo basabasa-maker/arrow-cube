@@ -176,7 +176,7 @@ const PATTERNS = {
 // minLen〜maxLen:ふつうの線の長さ。spine:[本数, 最短, 最長] 背骨の線(面をまたぐ長い線。外すと周りが一気に開く)。
 // ice:数字の氷の数(数字の本数だけほかを外すと動ける)。turn:曲がり角マスの数(飛ぶ道がそこで曲がる)。
 // straight:線がまっすぐ伸びやすい度合い。blue:出っ張った角のうち青い角(面をまたいで回り込める)にする割合。
-export const MAX_LEVEL = 90;
+export const MAX_LEVEL = 100;
 const TIERS = [
   { name: '立方体',     shapes: ['cube:5', 'cube:5', 'cube:6'],      minLen: 4, maxLen: 9,  spine: [1, 12, 18], straight: 0.55, blue: 0.3,  ice: 0, turn: 0, lives: 2 },
   { name: '立方体',     shapes: ['cube:6', 'box:7,6,6', 'cube:7'],  minLen: 5, maxLen: 11, spine: [2, 14, 22], straight: 0.5,  blue: 0.35, ice: 1, turn: 0, lives: 2 },
@@ -207,9 +207,9 @@ const FINALS = {
   60: { name: '集大成', label: '神難関',   shape: 'frame',  u: 6, minLen: 10, maxLen: 24, spine: [10, 46, 60], straight: 0.3, blue: 0.6, ice: 10, turn: 12, lives: 6 },
 };
 
-// 61〜90:1レベルごとに違う立体(js/shapes.js)。だんだん大きく、線も長く、仕掛けも多くなる。
-// 70・80・90 は集大成。
-const ART_FINALS = { 70: '魔難関', 80: '天難関', 90: '最終難関' };
+// 61〜100:1レベルごとに違う立体(js/shapes.js)。だんだん大きく、線も長く、仕掛けも多くなる。
+// 70・80・90・100 は集大成。
+const ART_FINALS = { 70: '魔難関', 80: '天難関', 90: '最終難関', 100: '究極難関' };
 function artConfig(L) {
   const k = L - 61, a = ART[k], fin = ART_FINALS[L];
   const t = {
@@ -223,7 +223,7 @@ function artConfig(L) {
     level: L, tier: tierIndex + 1, boxes: a.boxes.map(([x, y, z, w, h, d]) => [x * a.u, y * a.u, z * a.u, w * a.u, h * a.u, d * a.u]),
     blue: t.blue, lives: t.lives, label: t.label, final: !!fin,
     maxLen: t.maxLen, minLen: t.minLen, shortLane: 0.85, straight: t.straight, spine: t.spine, ice: t.ice, turn: t.turn,
-    candidates: fin ? 6 : 4, reseeds: 0, seed: L * 104729 + 7, shapeName: a.name, artName: a.name,
+    candidates: fin ? 6 : 4, reseeds: 0, seed: L * 104729 + 7, shapeName: a.name, artName: a.name, view: a.view,
   };
 }
 

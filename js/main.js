@@ -23,6 +23,9 @@ if (!save.v15) { if (save.maxLevel >= 30) save.maxLevel = 31; save.v15 = true; p
 // 1.6.0 でレベル90まで増えた。以前はレベル60が上限で、60をクリアしても到達レベルが60のまま止まっていたので、61から遊べるようにする
 if (!save.v161) { if (save.maxLevel >= 60) { save.maxLevel = Math.max(save.maxLevel, 61); save.level = 61; } save.v161 = true; persist(); }
 if (!save.v163) { if (save.maxLevel >= 60 && save.maxLevel < 77) { save.maxLevel = 77; save.level = 77; } save.v163 = true; persist(); }
+// 1.12.0 でレベル100まで増えた。90が上限だった間は、90をクリアしても到達レベルが90のまま止まっていたので、91を選べるようにする
+// (今のレベルと途中の保存は変えない。同期の時刻も進めない:進めると、別の端末の新しい途中保存より優先されてしまう)
+if (!save.v112) { if (save.maxLevel === 90) save.maxLevel = 91; save.v112 = true; lastSyncSig = syncSig(); persist(); }
 // ---------- 端末間の同期 ----------
 let syncState = '';   // 設定画面に出す状態
 function syncPayload() { return { maxLevel: save.maxLevel, level: save.level, progress: save.progress || null, t: save.syncT || 0 }; }
@@ -447,7 +450,7 @@ function toast(text) {
 function resetView() {
   stopIntro();
   pivot.rotation.set(0, 0, 0);
-  const dir = new THREE.Vector3(1, 0.85, 1.5).normalize();
+  const dir = new THREE.Vector3(...((G && G.cfg && G.cfg.view) || [1, 0.85, 1.5])).normalize();   // 形が分かりやすい向きを個別に決められる
   camera.up.set(0, 1, 0);
   controls.target.set(0, 0, 0);
   camera.position.copy(dir.multiplyScalar(fitDistance()));
