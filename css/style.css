@@ -50,6 +50,16 @@ body.wrong::after { animation: wrong 0.6s ease-out; }
 .heart.off { color: #9aa3b8; }
 .count { font-size: 20px; min-width: 84px; text-align: center; color: var(--navy); }
 .count .up { margin-right: 4px; }
+/* 残り本数:押すと印の説明を開け閉めする */
+#btn-legend { pointer-events: auto; position: relative; border: none; font-family: inherit; }
+#btn-legend::after { content: ""; position: absolute; inset: -6px -10px; }
+#btn-legend.plain { pointer-events: none; }
+#btn-legend.plain .chev-down { display: none; }
+.chev-down {
+  display: inline-block; width: 7px; height: 7px; margin-left: 9px; vertical-align: 4px;
+  border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg);
+}
+#btn-legend[aria-expanded="true"] .chev-down { transform: rotate(225deg); vertical-align: 0; }
 .icon-btn {
   pointer-events: auto; width: 44px; height: 44px; border-radius: 50%; border: none;
   background: rgba(255, 255, 255, 0.78); display: grid; place-items: center; color: var(--ink);
@@ -154,7 +164,7 @@ ul.doc { padding-left: 34px; }
   .legend { position: absolute; left: calc(var(--safe-l) + 14px); top: calc(var(--safe-t) + 58px); flex-direction: column; align-items: flex-start; gap: 6px; margin: 0; }
 }
 
-.legend span[hidden] { display: none; }
+.legend[hidden], .legend span[hidden] { display: none; }
 
 /* iPad など大きい画面:表示を一回り大きく */
 @media (min-width: 700px) and (min-height: 700px) {

@@ -383,7 +383,7 @@ function loadLevel(level, opts = {}) {
   const p = savedProgress(level);
   if (p && opts.resume) { restoreProgress(p); setTimeout(() => toast(`保存した所から再開しました(残り${remaining}本)`), 50); }
   updateHud();
-  showLevelHint(cfg);
+  showLevelHint(cfg, !!opts.intro);
   if (opts.intro && !(p && opts.resume)) startIntro();
   if (p && opts.ask && !opts.resume) $('ov-resume').classList.add('show');
 }
@@ -572,6 +572,7 @@ function onTapArrow(o) {
     if (o.badge) { const b = o.badge; let k = 0; const base = b.scale.x; const iv = setInterval(() => { k++; b.scale.setScalar(base * (k % 2 ? 1.25 : 1)); if (k >= 4) { clearInterval(iv); b.scale.setScalar(base); } }, 70); }
     return;
   }
+  foldHint();
   const S = G.S, a = o.a;
   const head = a.cells[a.cells.length - 1];
   const tr = trace(S, head, a.dir, G.edgesMark, occ, new Set(a.cells));
@@ -670,6 +671,7 @@ const LONG_MS = 420;
 canvas.addEventListener('pointerdown', (e) => {
   unlockAudio();
   stopIntro();
+  if (hintIsName) foldHint();
   zoomAnim = null;
   activePointers++;
   if (down && down.timer) clearTimeout(down.timer);
@@ -751,7 +753,21 @@ function onFail() {
   $('ov-fail').classList.add('show');
 }
 
-function showLevelHint(cfg) {
+// 図形の名前と説明は、レベルを開いた最初だけ出す。
+// 名前は盤面に触れた時点で、説明は1本目を動かした時点で畳む。どちらも時間がたてば自動で畳む
+let hintTimer = 0, hintIsName = false;
+function foldHint() { clearTimeout(hintTimer); $('hint').classList.remove('show'); }
+// 印の説明(回り込む・曲がる・数字が0で動く)の開け閉め。開け閉めの状態は覚えておく
+function showLegend() {
+  const any = [...$('legend').children].some((e) => !e.hidden);
+  const open = any && !!save.legendOpen;
+  $('legend').hidden = !open;
+  $('btn-legend').classList.toggle('plain', !any);
+  $('btn-legend').setAttribute('aria-expanded', String(open));
+}
+$('btn-legend').addEventListener('click', () => { save.legendOpen = !save.legendOpen; persist(); showLegend(); });
+
+function showLevelHint(cfg, first) {
   const el = $('hint');
   let text = '';
   if (cfg.artName) text = cfg.final ? `集大成【${cfg.label}】\n${cfg.artName}` : cfg.artName;
@@ -765,11 +781,18 @@ function showLevelHint(cfg) {
     text = parts.join('\n');
   }
   persist();
-  el.textContent = text;
-  el.classList.toggle('show', !!text);
+  foldHint();
+  if (text && first) {
+    el.textContent = text; el.classList.add('show');
+    hintIsName = !!cfg.artName || cfg.final;
+    hintTimer = setTimeout(foldHint, hintIsName ? 5000 : 12000);
+  }
+  $('legend-name').hidden = !cfg.artName;
+  $('legend-name').textContent = cfg.artName || '';
   $('legend-blue').hidden = !cfg.blue;
   $('legend-turn').hidden = !cfg.turn;
   $('legend-ice').hidden = !G.arrows.some((a) => a.ice !== undefined);
+  showLegend();
 }
 
 $('btn-next').addEventListener('click', () => { stopFireworks(); loadLevel(save.level >= MAX_LEVEL ? 1 : save.level + 1, { intro: true, ask: true }); });
