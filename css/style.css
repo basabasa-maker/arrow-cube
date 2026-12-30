@@ -85,11 +85,13 @@ body.wrong::after { animation: wrong 0.6s ease-out; }
 #bottom {
   position: fixed; left: 0; right: 0; bottom: 0; display: flex; justify-content: center; gap: 8px;
   padding: 0 calc(var(--safe-r) + 14px) calc(var(--safe-b) + 14px) calc(var(--safe-l) + 14px);
-  pointer-events: none;
+  pointer-events: none; max-width: 520px; margin: 0 auto;
 }
+/* 「最初から」は誤って触れないよう、ほかのボタンから離して右端に小さく置く */
+#btn-restart { margin-left: auto; font-size: 13px; color: var(--muted); }
 .pill-btn {
   pointer-events: auto; border: none; background: rgba(255, 255, 255, 0.82); border-radius: 999px;
-  padding: 11px 13px; font-size: 15px; font-weight: 600; min-height: 44px; white-space: nowrap;
+  padding: 11px 11px; font-size: 15px; font-weight: 600; min-height: 44px; white-space: nowrap;
   box-shadow: 0 2px 8px rgba(31, 42, 68, 0.08);
 }
 
@@ -155,7 +157,8 @@ ul.doc { padding-left: 34px; }
 
 /* 横向き:下のボタンを右下に寄せて、盤面を広く使う */
 @media (orientation: landscape) and (max-height: 500px) {
-  #bottom { justify-content: flex-end; }
+  #bottom { justify-content: flex-end; max-width: none; }
+  #btn-restart { margin-left: 40px; }
   #hint { bottom: calc(var(--safe-b) + 14px); left: calc(var(--safe-l) + 14px); transform: none; }
   #hud { max-width: none; }
   .hud-row:first-child { justify-content: flex-start; }
@@ -240,3 +243,5 @@ ul.doc { padding-left: 34px; }
 .perfect-tag[hidden] { display: none; }
 
 .pill-btn:disabled { opacity: .45; }
+
+@media (min-width: 700px) and (min-height: 700px) { #bottom { max-width: 640px; } #btn-restart { font-size: 15px; } }

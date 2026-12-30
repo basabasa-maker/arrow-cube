@@ -799,9 +799,12 @@ $('btn-next').addEventListener('click', () => { stopFireworks(); loadLevel(save.
 $('btn-retry').addEventListener('click', () => loadLevel(save.level));
 $('btn-retry-saved').addEventListener('click', () => loadLevel(save.level, { resume: true }));
 $('btn-restart').addEventListener('click', () => {
-  if (removedCount > 0 && !confirm('このレベルを最初からやり直します。よろしいですか?')) return;
-  loadLevel(save.level);
+  if (busyEnd) return;
+  $('restart-text').textContent = removedCount > 0 ? `ここまでに飛ばした${removedCount}本が、すべて元に戻ります` : 'このレベルを始めの状態に戻します';
+  $('ov-restart').classList.add('show');
 });
+$('btn-restart-no').addEventListener('click', () => $('ov-restart').classList.remove('show'));
+$('btn-restart-yes').addEventListener('click', () => loadLevel(save.level));
 $('btn-save').addEventListener('click', saveProgress);
 $('btn-undo').addEventListener('click', undo);
 $('btn-fail-undo').addEventListener('click', undo);
